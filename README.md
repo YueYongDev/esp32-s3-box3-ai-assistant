@@ -21,3 +21,18 @@ https://kdocs.cn/l/clnHUjHVSqjR
 https://kdocs.cn/l/cnfIZNK0tIDQ
 10、01-DevB_C6项目
 https://kdocs.cn/l/ci4WaB0zfton
+
+   图像翻转的话 需要修改下边几个地方就可以了
+   
+    esp_lcd_panel_mirror(*ret_panel, true, false);
+   
+    for (size_t i = 0; i < *point_num; i++)
+    {
+        x[i] = 240 - tp->data.coords[i].x;
+        // y[i] = 320 - tp->data.coords[i].y;
+        y[i] = tp->data.coords[i].y;
+        if (strength)
+        {
+            strength[i] = tp->data.coords[i].strength;
+        }
+    }
