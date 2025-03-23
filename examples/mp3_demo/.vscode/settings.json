@@ -1,0 +1,13 @@
+{
+    "idf.customExtraVars": {
+        "IDF_TARGET": "esp32s3"
+    },
+    "idf.openOcdConfigs": [
+        "board/esp32s3-builtin.cfg"
+    ],
+    "idf.portWin": "COM107",
+    "idf.flashType": "UART",
+    "files.associations": {
+        "bsp_board.h": "c"
+    }
+}

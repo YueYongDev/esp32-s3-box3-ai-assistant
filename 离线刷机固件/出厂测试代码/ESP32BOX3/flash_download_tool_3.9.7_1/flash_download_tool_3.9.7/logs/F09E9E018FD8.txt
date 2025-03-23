@@ -1,0 +1,30 @@
+*************************** START ****************************
+START TIME: 202412121208
+CONNECT BAUD: 115200
+set state: ESP_DL_SYNC
+serial port opened
+-----------
+baud:115200
+root baud:115200
+-------------
+===============BAUD : 115200===============CALL DEVICE SYNC
+connecting...
+mac l: 0x9e018fd8
+mac h: 0xf09e
+get mac res: 1
+get flash id : 0x00182085
+manufacturer_id: 0x85
+device_id: 0x2018
+Wrote 22320 bytes (13777 compressed) at 0x00000000 in 0.4 seconds (effective 424.2 kbit/s)...
+Hash of data verified.Wrote 3072 bytes (178 compressed) at 0x00008000 in 0.1 seconds (effective 450.0 kbit/s)...
+Hash of data verified.Wrote 8192 bytes (31 compressed) at 0x00016000 in 0.1 seconds (effective 597.4 kbit/s)...
+Hash of data verified.Wrote 3968096 bytes (2033612 compressed) at 0x00020000 in 27.5 seconds (effective 1152.9 kbit/s)...
+Hash of data verified.Wrote 2662400 bytes (994217 compressed) at 0x0043a000 in 14.7 seconds (effective 1452.2 kbit/s)...
+Hash of data verified.Wrote 8063384 bytes (6408714 compressed) at 0x006c4000 in 58.8 seconds (effective 1096.9 kbit/s)...
+Hash of data verified.
+Leaving...
+com closed
+Use time: 132 s
+Download result: PASS
+*************************** END ****************************
+

@@ -23,7 +23,8 @@ static const char *TAG = "mp3_demo";
 #define USB_HOST_TASK_PRIORITY  5
 #define UAC_TASK_PRIORITY       5
 #define USER_TASK_PRIORITY      2
-#define SPIFFS_BASE             "/spiffs"
+#define SD_BASE             "/spiffs"
+// #define SD_BASE             "/sdcard"
 #define MP3_FILE_NAME           "/For_Elise.mp3"
 #define DEFAULT_VOLUME          60
 
@@ -143,7 +144,7 @@ static void _audio_player_callback(audio_player_cb_ctx_t *ctx)
         }
         ESP_ERROR_CHECK(uac_host_device_suspend(s_audio_player_handle));
         ESP_LOGI(TAG, "Play in loop");
-        s_fp = fopen(SPIFFS_BASE MP3_FILE_NAME, "rb");
+        s_fp = fopen(SD_BASE MP3_FILE_NAME, "rb");
         if (s_fp) {
             ESP_LOGI(TAG, "Playing '%s'", MP3_FILE_NAME);
             audio_player_play(s_fp);
@@ -283,7 +284,7 @@ static void uac_lib_task(void *arg)
                     ESP_ERROR_CHECK(uac_host_device_start(uac_device_handle, &stm_config));
                     s_audio_player_handle = uac_device_handle;
                     uac_host_device_set_volume(s_audio_player_handle, get_sys_volume());
-                    s_fp = fopen(SPIFFS_BASE MP3_FILE_NAME, "rb");
+                    s_fp = fopen(SD_BASE MP3_FILE_NAME, "rb");
                     if (s_fp) {
                         ESP_LOGI(TAG, "Playing '%s'", MP3_FILE_NAME);
                         audio_player_play(s_fp);
@@ -334,6 +335,7 @@ uac_host_device_handle_t get_audio_player_handle(void)
 {
     return s_audio_player_handle;
 }
+#include "bsp/esp-box-3.h"
 
 void app_main(void)
 {
@@ -355,10 +357,10 @@ void app_main(void)
 
     /* Set display brightness to 100% */
     bsp_display_backlight_on();
-
+    bsp_sdcard_mount();
     bsp_spiffs_mount();
 
-    file_iterator = file_iterator_new(SPIFFS_BASE);
+    file_iterator = file_iterator_new(SD_BASE);
     assert(file_iterator != NULL);
 
     /* Configure I2S peripheral and Power Amplifier */
