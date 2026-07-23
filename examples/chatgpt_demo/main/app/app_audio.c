@@ -159,6 +159,33 @@ void audio_record_save(int16_t *audio_buffer, int audio_chunksize)
 #endif
 }
 
+void audio_record_discard_prefix(void)
+{
+    if (record_flag) {
+        record_total_len = 0;
+        file_total_len = sizeof(wav_header_t);
+        ESP_LOGI(TAG, "Discarded wake-word audio prefix");
+    }
+}
+
+void audio_record_save_afe(const int16_t *audio_buffer, size_t audio_bytes)
+{
+#if DEBUG_SAVE_PCM
+    if (!record_flag || !audio_buffer || !audio_bytes) {
+        return;
+    }
+
+    const size_t capacity = FILE_SIZE - sizeof(wav_header_t);
+    size_t remaining = record_total_len < capacity ? capacity - record_total_len : 0;
+    size_t copy_bytes = audio_bytes < remaining ? audio_bytes : remaining;
+    if (copy_bytes) {
+        memcpy(record_audio_buffer + sizeof(wav_header_t) + record_total_len,
+               audio_buffer, copy_bytes);
+        record_total_len += copy_bytes;
+    }
+#endif
+}
+
 void audio_register_play_finish_cb(audio_play_finish_cb_t cb)
 {
     audio_play_finish_cb = cb;
@@ -181,11 +208,6 @@ static esp_err_t audio_record_stop()
     esp_err_t ret = ESP_OK;
 #if DEBUG_SAVE_PCM
     record_flag = false;
-#if PCM_ONE_CHANNEL
-    record_total_len *= 1;
-#else
-    record_total_len *= 2;
-#endif
     file_total_len += record_total_len;
     ESP_LOGI(TAG, "### record Stop, %" PRIu32 " %" PRIu32 "K", \
              record_total_len, \
@@ -213,7 +235,7 @@ static esp_err_t audio_record_stop()
     wav_head.Subchunk2ID[3] = 'a';
     wav_head.Subchunk2Size = record_total_len;
     memcpy((void *)record_audio_buffer, &wav_head, sizeof(wav_header_t));
-    Cache_WriteBack_Addr((uint32_t)record_audio_buffer, record_total_len);
+    Cache_WriteBack_Addr((uint32_t)record_audio_buffer, file_total_len);
 
 #endif
 err:
@@ -312,9 +334,11 @@ void sr_handler_task(void *pvParam)
         if (ESP_MN_STATE_TIMEOUT == result.state) {
             ESP_LOGI(TAG, "ESP_MN_STATE_TIMEOUT");
             audio_record_stop();
-            FILE *fp = fopen("/spiffs/waitPlease.mp3", "r");
-            if (fp) {
-                audio_player_play(fp);
+            if (result.command_id == -1) {
+                app_sr_set_wakenet_enabled(true);
+                ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, 0);
+                ESP_LOGI(TAG, "Follow-up expired; returned to Hi ESP standby");
+                continue;
             }
             if (WIFI_STATUS_CONNECTED_OK == wifi_connected_already()) {
                 start_openai((uint8_t *)record_audio_buffer, record_total_len);
@@ -329,7 +353,8 @@ void sr_handler_task(void *pvParam)
             ui_ctrl_guide_jump();
             ui_ctrl_show_panel(UI_CTRL_PANEL_LISTEN, 0);
 
-            audio_play_task("/spiffs/echo_en_wake.wav");
+            /* The UI is the acknowledgement. Playing a prompt here both
+             * delays capture and leaks that prompt back into the microphone. */
             continue;
         }
 

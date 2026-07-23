@@ -7,14 +7,16 @@
 #include "esp_log.h"
 
 #include "app_ui_ctrl.h"
+#include "app_sr.h"
 #include "app_wifi.h"
 #include "bsp/esp-bsp.h"
+#include "bsp_board.h"
 
 #include "ui_helpers.h"
 #include "ui.h"
 
-#define LABEL_WIFI_TEXT                 "Connecting to Wi-Fi\n"
-#define LABEL_NOT_WIFI_TEXT                 "Not Connected to Wi-Fi\n"
+#define LABEL_WIFI_TEXT                 "正在连接无线网络\n"
+#define LABEL_NOT_WIFI_TEXT             "无线网络连接失败\n"
 #define LABEL_WIFI_DOT_COUNT_MAX        (10)
 #define WIFI_CHECK_TIMER_INTERVAL_S     (1)
 #define REPLY_SCROLL_TIMER_INTERVAL_MS  (1000)
@@ -28,6 +30,286 @@ static bool reply_audio_start = false;
 static bool reply_audio_end = false;
 static bool reply_content_get = false;
 static uint16_t content_height = 0;
+static lv_obj_t *control_button = NULL;
+static lv_obj_t *control_screen = NULL;
+
+static void set_chinese_font(lv_obj_t *obj, lv_color_t color)
+{
+    lv_obj_set_style_text_font(obj, &ui_font_KaiTiCN20, 0);
+    lv_obj_set_style_text_color(obj, color, 0);
+}
+
+static void assistant_add_header(lv_obj_t *parent, const char *status)
+{
+    lv_obj_t *dot = lv_obj_create(parent);
+    lv_obj_set_size(dot, 8, 8);
+    lv_obj_set_pos(dot, 15, 16);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(0x54F4C7), 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(dot, 0, 0);
+    lv_obj_add_flag(dot, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *pill = lv_obj_create(parent);
+    lv_obj_set_size(pill, 82, 28);
+    lv_obj_align(pill, LV_ALIGN_TOP_LEFT, 28, 7);
+    lv_obj_set_style_radius(pill, 12, 0);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(0x131D33), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(0x293754), 0);
+    lv_obj_set_style_border_width(pill, 0, 0);
+    lv_obj_set_style_pad_all(pill, 0, 0);
+    lv_obj_add_flag(pill, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_t *pill_text = lv_label_create(pill);
+    lv_label_set_text(pill_text, status);
+    lv_obj_center(pill_text);
+    set_chinese_font(pill_text, lv_color_hex(0xA9B7D2));
+    lv_obj_add_flag(pill_text, LV_OBJ_FLAG_EVENT_BUBBLE);
+}
+
+static void assistant_add_orb(lv_obj_t *parent, lv_color_t color,
+                              const char *title, const char *subtitle)
+{
+    lv_obj_t *halo = lv_obj_create(parent);
+    lv_obj_set_size(halo, 105, 105);
+    lv_obj_align(halo, LV_ALIGN_TOP_MID, 0, 38);
+    lv_obj_set_style_radius(halo, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(halo, color, 0);
+    lv_obj_set_style_bg_opa(halo, 25, 0);
+    lv_obj_set_style_border_width(halo, 1, 0);
+    lv_obj_set_style_border_color(halo, color, 0);
+    lv_obj_set_style_border_opa(halo, 80, 0);
+    lv_obj_add_flag(halo, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *orb = lv_obj_create(halo);
+    lv_obj_set_size(orb, 74, 74);
+    lv_obj_center(orb);
+    lv_obj_set_style_radius(orb, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(orb, color, 0);
+    lv_obj_set_style_bg_grad_color(orb, lv_color_hex(0x696BFF), 0);
+    lv_obj_set_style_bg_grad_dir(orb, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_border_width(orb, 2, 0);
+    lv_obj_set_style_border_color(orb, lv_color_hex(0xDDFEFF), 0);
+    lv_obj_set_style_border_opa(orb, 120, 0);
+    lv_obj_set_style_shadow_color(orb, color, 0);
+    lv_obj_set_style_shadow_width(orb, 24, 0);
+    lv_obj_set_style_shadow_opa(orb, 110, 0);
+    lv_obj_add_flag(orb, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *core = lv_obj_create(orb);
+    lv_obj_set_size(core, 20, 20);
+    lv_obj_center(core);
+    lv_obj_set_style_radius(core, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(core, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(core, 210, 0);
+    lv_obj_set_style_border_width(core, 0, 0);
+    lv_obj_add_flag(core, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *title_label = lv_label_create(parent);
+    lv_label_set_text(title_label, title);
+    lv_obj_set_width(title_label, 300);
+    lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 147);
+    lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
+    set_chinese_font(title_label, lv_color_hex(0xF4F7FF));
+    lv_obj_add_flag(title_label, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    lv_obj_t *sub_label = lv_label_create(parent);
+    lv_label_set_text(sub_label, subtitle);
+    lv_obj_set_width(sub_label, 300);
+    lv_obj_align(sub_label, LV_ALIGN_TOP_MID, 0, 174);
+    lv_obj_set_style_text_align(sub_label, LV_TEXT_ALIGN_CENTER, 0);
+    set_chinese_font(sub_label, lv_color_hex(0x7F91B3));
+    lv_obj_add_flag(sub_label, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+}
+
+static void control_back_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        lv_scr_load(ui_ScreenListen);
+    }
+}
+
+static void control_open_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED && control_screen) {
+        lv_scr_load(control_screen);
+    }
+}
+
+static void volume_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_VALUE_CHANGED) {
+        bsp_codec_volume_set(lv_slider_get_value(lv_event_get_target(event)), NULL);
+    }
+}
+
+static void create_slider_icon(lv_obj_t *button)
+{
+    const int ys[2] = { 14, 26 };
+    const int knobs[2] = { 25, 13 };
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t *line = lv_obj_create(button);
+        lv_obj_set_size(line, 26, 3);
+        lv_obj_set_pos(line, 8, ys[i]);
+        lv_obj_set_style_radius(line, 2, 0);
+        lv_obj_set_style_bg_color(line, lv_color_hex(i ? 0x7A72FF : 0x52E4E8), 0);
+        lv_obj_set_style_border_width(line, 0, 0);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *knob = lv_obj_create(button);
+        lv_obj_set_size(knob, 8, 8);
+        lv_obj_set_pos(knob, knobs[i], ys[i] - 3);
+        lv_obj_set_style_radius(knob, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(knob, lv_color_hex(0xDDFEFF), 0);
+        lv_obj_set_style_border_width(knob, 0, 0);
+        lv_obj_clear_flag(knob, LV_OBJ_FLAG_CLICKABLE);
+    }
+}
+
+static lv_obj_t *create_control_row(lv_obj_t *parent, int y, const char *label)
+{
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_set_size(row, 292, 42);
+    lv_obj_set_pos(row, 14, y);
+    lv_obj_set_style_radius(row, 12, 0);
+    lv_obj_set_style_bg_color(row, lv_color_hex(0x11182A), 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(row, lv_color_hex(0x263553), 0);
+    lv_obj_set_style_border_width(row, 1, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *text = lv_label_create(row);
+    lv_label_set_text(text, label);
+    lv_obj_align(text, LV_ALIGN_LEFT_MID, 12, 0);
+    set_chinese_font(text, lv_color_hex(0xF5F7FF));
+    return row;
+}
+
+static void assistant_create_control_center(void)
+{
+    control_button = lv_btn_create(ui_ScreenListen);
+    lv_obj_set_size(control_button, 40, 40);
+    lv_obj_set_pos(control_button, 270, 10);
+    lv_obj_set_style_radius(control_button, 13, 0);
+    lv_obj_set_style_pad_all(control_button, 0, 0);
+    lv_obj_set_style_bg_color(control_button, lv_color_hex(0x11182A), 0);
+    lv_obj_set_style_bg_opa(control_button, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(control_button, lv_color_hex(0x263553), 0);
+    lv_obj_set_style_border_width(control_button, 1, 0);
+    lv_obj_set_style_shadow_width(control_button, 12, 0);
+    lv_obj_set_style_shadow_color(control_button, lv_color_hex(0x3DDCFF), 0);
+    lv_obj_set_style_shadow_opa(control_button, 35, 0);
+    create_slider_icon(control_button);
+    lv_obj_add_event_cb(control_button, control_open_event, LV_EVENT_CLICKED, NULL);
+
+    control_screen = lv_obj_create(NULL);
+    lv_obj_clear_flag(control_screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(control_screen, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(control_screen, LV_OPA_COVER, 0);
+
+    lv_obj_t *back = lv_btn_create(control_screen);
+    lv_obj_set_size(back, 38, 38);
+    lv_obj_set_pos(back, 12, 10);
+    lv_obj_set_style_pad_all(back, 0, 0);
+    lv_obj_set_style_radius(back, 13, 0);
+    lv_obj_set_style_bg_color(back, lv_color_hex(0x11182A), 0);
+    lv_obj_set_style_border_color(back, lv_color_hex(0x263553), 0);
+    lv_obj_set_style_border_width(back, 1, 0);
+    lv_obj_add_event_cb(back, control_back_event, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *back_text = lv_label_create(back);
+    lv_label_set_text(back_text, "‹");
+    lv_obj_center(back_text);
+    set_chinese_font(back_text, lv_color_hex(0xF5F7FF));
+
+    lv_obj_t *title = lv_label_create(control_screen);
+    lv_label_set_text(title, "控制中心");
+    lv_obj_set_pos(title, 62, 16);
+    set_chinese_font(title, lv_color_hex(0xF5F7FF));
+
+    lv_obj_t *volume_row = create_control_row(control_screen, 56, "音量");
+    lv_obj_t *slider = lv_slider_create(volume_row);
+    lv_obj_set_size(slider, 185, 10);
+    lv_obj_align(slider, LV_ALIGN_RIGHT_MID, -12, 0);
+    lv_slider_set_range(slider, 0, 100);
+    lv_slider_set_value(slider, CONFIG_VOLUME_LEVEL, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(0x263553), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(0x3DDCFF), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(slider, lv_color_hex(0x7A72FF), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(slider, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(0xF5F7FF), LV_PART_KNOB);
+    lv_obj_add_event_cb(slider, volume_event, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *sensitivity_row = create_control_row(control_screen, 100, "唤醒词");
+    lv_obj_t *wake_value = lv_label_create(sensitivity_row);
+    lv_label_set_text(wake_value, "Hi ESP");
+    lv_obj_align(wake_value, LV_ALIGN_RIGHT_MID, -12, 0);
+    lv_obj_set_style_text_color(wake_value, lv_color_hex(0x55F2C3), 0);
+
+    lv_obj_t *voice_row = create_control_row(control_screen, 144, "助手声音");
+    lv_obj_t *voice_value = lv_label_create(voice_row);
+    lv_label_set_text(voice_value, "甜美女声");
+    lv_obj_align(voice_value, LV_ALIGN_RIGHT_MID, -12, 0);
+    set_chinese_font(voice_value, lv_color_hex(0xA36BFF));
+
+    lv_obj_t *wifi_row = create_control_row(control_screen, 188, "无线网络");
+    lv_obj_t *wifi_value = lv_label_create(wifi_row);
+    lv_label_set_text(wifi_value, "已连接");
+    lv_obj_align(wifi_value, LV_ALIGN_RIGHT_MID, -12, 0);
+    set_chinese_font(wifi_value, lv_color_hex(0x55F2C3));
+}
+
+static void assistant_apply_theme(void)
+{
+    lv_obj_set_style_bg_img_src(ui_ScreenListen, NULL, 0);
+    lv_obj_set_style_bg_color(ui_ScreenListen, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(ui_ScreenListen, LV_OPA_COVER, 0);
+
+    lv_obj_t *legacy[] = {
+        ui_ImageBodyShadow, ui_ImageSleepBody, ui_ContainerBigZ, ui_ContainerSmallZ,
+        ui_ImageListenBackGlow, ui_ImageGetBackGlow, ui_ImageReplyBg,
+        ui_ImageRelyBody, ui_ImageReplyLogo
+    };
+    for (size_t i = 0; i < sizeof(legacy) / sizeof(legacy[0]); ++i) {
+        lv_obj_add_flag(legacy[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    assistant_add_orb(ui_PanelSleep, lv_color_hex(0x54F4C7),
+                      "Hi ESP", "");
+    assistant_add_header(ui_PanelListen, "正在聆听");
+    assistant_add_orb(ui_PanelListen, lv_color_hex(0x42D9FF),
+                      "我在听", "请直接说出你的问题");
+    assistant_add_header(ui_PanelGet, "智能助手");
+    assistant_add_orb(ui_PanelGet, lv_color_hex(0x9D7BFF),
+                      "正在思考", "马上就好");
+    assistant_add_header(ui_PanelReply, "正在回答");
+
+    lv_obj_set_pos(ui_LabelReplyQuestion, 18, 45);
+    lv_obj_set_size(ui_LabelReplyQuestion, 284, 25);
+    lv_obj_set_align(ui_LabelReplyQuestion, LV_ALIGN_TOP_LEFT);
+    lv_label_set_long_mode(ui_LabelReplyQuestion, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_color(ui_LabelReplyQuestion, lv_color_hex(0x7F91B3), 0);
+    lv_obj_set_style_text_font(ui_LabelReplyQuestion, &ui_font_KaiTiCN20, 0);
+
+    lv_obj_set_pos(ui_ContainerReplyContent, 12, 78);
+    lv_obj_set_size(ui_ContainerReplyContent, 296, 146);
+    lv_obj_set_align(ui_ContainerReplyContent, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_style_radius(ui_ContainerReplyContent, 18, 0);
+    lv_obj_set_style_bg_color(ui_ContainerReplyContent, lv_color_hex(0x111A2F), 0);
+    lv_obj_set_style_bg_opa(ui_ContainerReplyContent, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_img_src(ui_ContainerReplyContent, NULL, 0);
+    lv_obj_set_style_border_color(ui_ContainerReplyContent, lv_color_hex(0x263553), 0);
+    lv_obj_set_style_border_width(ui_ContainerReplyContent, 1, 0);
+    lv_obj_set_style_pad_all(ui_ContainerReplyContent, 14, 0);
+
+    lv_obj_set_width(ui_LabelReplyContent, 266);
+    lv_obj_set_align(ui_LabelReplyContent, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_style_text_color(ui_LabelReplyContent, lv_color_hex(0xF4F7FF), 0);
+    lv_obj_set_style_text_line_space(ui_LabelReplyContent, 7, 0);
+
+    lv_obj_add_flag(ui_ImageListenSettings, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
+    assistant_create_control_center();
+}
 
 static void reply_content_scroll_timer_handler();
 static void wifi_check_timer_handler(lv_timer_t *timer);
@@ -37,6 +319,38 @@ void ui_ctrl_init(void)
     bsp_display_lock(0);
 
     ui_init();
+
+    assistant_apply_theme();
+
+    /* The setup screen may only be visible briefly with stored Wi-Fi, but it
+     * is still part of the product and must use the same Chinese language. */
+    lv_obj_set_style_bg_img_src(ui_ScreenSetup, NULL, 0);
+    lv_obj_set_style_bg_color(ui_ScreenSetup, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(ui_ScreenSetup, LV_OPA_COVER, 0);
+    lv_obj_add_flag(ui_ImageSetupTextBg, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(ui_LabelSetupWifi, "正在连接无线网络");
+    set_chinese_font(ui_LabelSetupWifi, lv_color_hex(0xF5F7FF));
+    lv_label_set_text(ui_LabelSetupStepTile, "准备完成");
+    set_chinese_font(ui_LabelSetupStepTile, lv_color_hex(0xF5F7FF));
+    lv_label_set_text(ui_LabelSetupStepContent,
+                      "1. 说“Hi ESP”唤醒助手\n2. 唤醒后再说问题\n3. 也可以轻触屏幕唤醒");
+    set_chinese_font(ui_LabelSetupStepContent, lv_color_hex(0xA9B7D2));
+    lv_label_set_text(ui_LabelSetupBtn, "开始使用");
+    set_chinese_font(ui_LabelSetupBtn, lv_color_hex(0x070B18));
+    lv_obj_set_size(ui_ButtonSetup, 112, 38);
+
+    /* AI assistant visual theme: keep the original hardware-tested screens,
+     * but give every state a clear assistant identity. */
+    lv_obj_set_style_bg_color(lv_scr_act(), lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(lv_scr_act(), LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui_PanelSleep, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(ui_PanelSleep, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui_PanelListen, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(ui_PanelListen, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui_PanelGet, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(ui_PanelGet, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui_PanelReply, lv_color_hex(0x070B18), 0);
+    lv_obj_set_style_bg_opa(ui_PanelReply, LV_OPA_COVER, 0);
 
     scroll_timer_handle = lv_timer_create(reply_content_scroll_timer_handler, REPLY_SCROLL_TIMER_INTERVAL_MS / REPLY_SCROLL_SPEED, NULL);
     lv_timer_pause(scroll_timer_handle);
@@ -79,7 +393,7 @@ static void show_panel_timer_handler(struct _lv_timer_t *t)
         hide_panel[0] = ui_PanelListen;
         hide_panel[1] = ui_PanelGet;
         hide_panel[2] = ui_PanelReply;
-        lv_obj_clear_flag(ui_ImageListenSettings, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(control_button, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(ui_LabelListenSpeak, " ");
         break;
     case UI_CTRL_PANEL_LISTEN:
@@ -87,8 +401,7 @@ static void show_panel_timer_handler(struct _lv_timer_t *t)
         hide_panel[0] = ui_PanelSleep;
         hide_panel[1] = ui_PanelGet;
         hide_panel[2] = ui_PanelReply;
-        lv_obj_clear_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(ui_LabelListenSpeak, "Listening ...");
+        lv_obj_add_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
         // Reset flags and timer of reply
         reply_content_get = false;
         reply_audio_start = false;
@@ -100,16 +413,14 @@ static void show_panel_timer_handler(struct _lv_timer_t *t)
         hide_panel[0] = ui_PanelSleep;
         hide_panel[1] = ui_PanelListen;
         hide_panel[2] = ui_PanelReply;
-        lv_obj_clear_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(ui_LabelListenSpeak, "Thinking ...");
+        lv_obj_add_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_CTRL_PANEL_REPLY:
         show_panel = ui_PanelReply;
         hide_panel[0] = ui_PanelSleep;
         hide_panel[1] = ui_PanelListen;
         hide_panel[2] = ui_PanelGet;
-        lv_obj_add_flag(ui_ImageListenSettings, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(ui_ImageListenSettings, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(control_button, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
         break;
     default:
@@ -117,7 +428,7 @@ static void show_panel_timer_handler(struct _lv_timer_t *t)
     }
 
     if (panel != UI_CTRL_PANEL_REPLY) {
-        lv_obj_clear_flag(ui_ImageListenSettings, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(control_button, LV_OBJ_FLAG_HIDDEN);
     }
 
     lv_obj_clear_flag(show_panel, LV_OBJ_FLAG_HIDDEN);

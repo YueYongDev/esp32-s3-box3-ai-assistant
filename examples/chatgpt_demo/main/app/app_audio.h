@@ -45,5 +45,7 @@ esp_err_t audio_play_task(void *filepath);
 void audio_record_init();
 
 void audio_record_save(int16_t *audio_buffer, int audio_chunksize);
+void audio_record_discard_prefix(void);
+void audio_record_save_afe(const int16_t *audio_buffer, size_t audio_bytes);
 
 void audio_register_play_finish_cb(audio_play_finish_cb_t cb);

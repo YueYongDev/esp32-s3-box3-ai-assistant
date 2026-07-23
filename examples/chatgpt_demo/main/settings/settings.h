@@ -11,13 +11,13 @@
 #define SSID_SIZE 32
 #define PASSWORD_SIZE 64
 #define KEY_SIZE 165
-#define URL_SIZE 64
+#define URL_SIZE 192
 
 typedef struct {
     char ssid[SSID_SIZE];             /* SSID of target AP. */
     char password[PASSWORD_SIZE];     /* Password of target AP. */
-    char key[KEY_SIZE];               /* OpenAI key. */
-    char url[URL_SIZE];               /* OpenAI Base url. */
+    char key[KEY_SIZE];               /* Cloud API key. */
+    char url[URL_SIZE];               /* Cloud API base URL. */
 } sys_param_t;
 
 esp_err_t settings_factory_reset(void);

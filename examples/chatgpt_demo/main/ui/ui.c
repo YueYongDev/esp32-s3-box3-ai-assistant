@@ -389,7 +389,7 @@ void ui_init(void)
                         false, LV_FONT_DEFAULT);
 
     lv_indev_t *indev = lv_indev_get_next(NULL);
-    if (lv_indev_get_type(indev) == LV_INDEV_TYPE_ENCODER) {
+    if (indev != NULL && lv_indev_get_type(indev) == LV_INDEV_TYPE_ENCODER) {
         g_btn_op_group = lv_group_create();
         lv_indev_set_group(indev, g_btn_op_group);
         indev->driver->long_press_time = 1000;

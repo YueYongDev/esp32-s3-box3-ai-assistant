@@ -196,8 +196,7 @@ static void wifi_reconnect_sta(void)
     ESP_ERROR_CHECK( esp_wifi_set_config(WIFI_IF_STA, &wifi_config) );
     esp_wifi_connect();
 
-    ESP_LOGI(TAG, "wifi_reconnect_sta finished.%s, %s", \
-            wifi_config.sta.ssid, wifi_config.sta.password);
+    ESP_LOGI(TAG, "Wi-Fi reconnect requested for SSID: %s", wifi_config.sta.ssid);
 
     xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT, 0, 1, 5000 / portTICK_RATE_MS);
 }
@@ -239,8 +238,7 @@ static void wifi_init_sta(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config) );
     ESP_ERROR_CHECK(esp_wifi_start() );
-    ESP_LOGI(TAG, "wifi_init_sta finished.%s, %s", \
-             wifi_config.sta.ssid, wifi_config.sta.password);
+    ESP_LOGI(TAG, "Wi-Fi station initialized for SSID: %s", wifi_config.sta.ssid);
 }
 
 static void network_task(void *args)

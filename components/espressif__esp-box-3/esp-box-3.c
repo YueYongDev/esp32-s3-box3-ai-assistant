@@ -388,6 +388,16 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     };
     ESP_GOTO_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BSP_LCD_SPI_NUM, &io_config, ret_io), err, TAG, "New panel IO failed");
 
+    /* The factory image leaves the shared LCD/GT911 reset net high-impedance
+     * until the panel driver is selected. Let the board-level biasing release
+     * the controller before probing; actively driving this net can hold GT911
+     * in reset on BOX-3 hardware. */
+    gpio_reset_pin(BSP_LCD_RST);
+    gpio_set_direction(BSP_LCD_RST, GPIO_MODE_INPUT);
+    gpio_reset_pin(BSP_LCD_TOUCH_INT);
+    gpio_set_direction(BSP_LCD_TOUCH_INT, GPIO_MODE_INPUT);
+    vTaskDelay(pdMS_TO_TICKS(500));
+
     ESP_LOGD(TAG, "Install LCD driver");
     const ili9341_vendor_config_t vendor_config = {
         .init_cmds = &vendor_specific_init[0],
@@ -395,22 +405,36 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     };
 
     esp_lcd_panel_dev_config_t panel_config = {
-        .reset_gpio_num = BSP_LCD_RST, // Shared with Touch reset
+        /* GPIO48 is shared with GT911. The board has already completed its
+         * power-on reset; use the panel's SPI software reset so LCD init does
+         * not reset the touch controller a second time. */
+        .reset_gpio_num = GPIO_NUM_NC,
         .flags.reset_active_high = 1,
         .color_space = BSP_LCD_COLOR_SPACE,
         .bits_per_pixel = BSP_LCD_BITS_PER_PIXEL,
     };
 
-    if (ESP_OK == bsp_i2c_device_probe(ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS)  || ESP_OK == bsp_i2c_device_probe(ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP)) {
-        ESP_GOTO_ON_ERROR(esp_lcd_new_panel_st7789(*ret_io, (const esp_lcd_panel_dev_config_t *)&panel_config, ret_panel), err, TAG, "New panel failed");
-    } else {
-        panel_config.vendor_config = (void *)&vendor_config;
-        ESP_GOTO_ON_ERROR(esp_lcd_new_panel_ili9341(*ret_io, (const esp_lcd_panel_dev_config_t *)&panel_config, ret_panel), err, TAG, "New panel failed");
-    }
+    bool gt911_detected = ESP_OK == bsp_i2c_device_probe(ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS) ||
+                          ESP_OK == bsp_i2c_device_probe(ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP);
+    ESP_LOGI(TAG, "GT911 probe after reset release: %s", gt911_detected ? "detected" : "not detected");
+
+    /* The factory image proves that this physical unit uses ST7789. Touch
+     * availability must not be used as a proxy for the independent LCD
+     * controller type. */
+    ESP_LOGI(TAG, "Selecting factory-matched ST7789 panel");
+    ESP_GOTO_ON_ERROR(esp_lcd_new_panel_st7789(*ret_io, (const esp_lcd_panel_dev_config_t *)&panel_config, ret_panel), err, TAG, "New panel failed");
     esp_lcd_panel_swap_xy(*ret_panel, true);
     esp_lcd_panel_reset(*ret_panel);
     esp_lcd_panel_init(*ret_panel);
     esp_lcd_panel_mirror(*ret_panel, true, false);
+
+    // Identify the actual peripheral set on this hardware revision. This is
+    // especially useful for BOX-3 batches fitted with different touch ICs.
+    for (uint8_t addr = 1; addr < 0x7f; ++addr) {
+        if (bsp_i2c_device_probe(addr) == ESP_OK) {
+            ESP_LOGI(TAG, "I2C device found at 0x%02x", addr);
+        }
+    }
     return ret;
 
 err:
@@ -536,8 +560,12 @@ esp_err_t bsp_touch_new(const bsp_touch_config_t *config, esp_lcd_touch_handle_t
 
 static lv_indev_t *bsp_display_indev_init(lv_disp_t *disp)
 {
-    BSP_ERROR_CHECK_RETURN_NULL(bsp_touch_new(NULL, &tp));
-    assert(tp);
+    // Some BOX-3 revisions do not expose a touch controller. Keep the LCD
+    // and hardware buttons usable instead of aborting during boot.
+    if (bsp_touch_new(NULL, &tp) != ESP_OK || !tp) {
+        ESP_LOGW(TAG, "Touch unavailable; continuing without touch input");
+        return NULL;
+    }
 
     /* Add touch input (for selected screen) */
     const lvgl_port_touch_cfg_t touch_cfg = {
@@ -575,7 +603,8 @@ lv_disp_t *bsp_display_start_with_config(const bsp_display_cfg_t *cfg)
 
     BSP_NULL_CHECK(disp = bsp_display_lcd_init(cfg), NULL);
 
-    BSP_NULL_CHECK(disp_indev = bsp_display_indev_init(disp), NULL);
+    // Input is optional on boards without a touch controller.
+    disp_indev = bsp_display_indev_init(disp);
 
     return disp;
 }
@@ -618,7 +647,9 @@ esp_err_t bsp_display_exit_sleep(void)
 
 static uint8_t bsp_get_main_button(void *param)
 {
-    assert(tp);
+    if (tp == NULL) {
+        return false;
+    }
 #if (CONFIG_ESP_LCD_TOUCH_MAX_BUTTONS > 0)
     uint8_t home_btn_val = 0x00;
     esp_lcd_touch_get_button_state(tp, 0, &home_btn_val);
@@ -632,7 +663,11 @@ static uint8_t bsp_get_main_button(void *param)
 static esp_err_t bsp_init_main_button(void *param)
 {
     if (tp == NULL) {
-        BSP_ERROR_CHECK_RETURN_ERR(bsp_touch_new(NULL, &tp));
+        esp_err_t ret = bsp_touch_new(NULL, &tp);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "Main touch button unavailable; physical buttons remain active");
+            return ESP_OK;
+        }
     }
     return ESP_OK;
 }

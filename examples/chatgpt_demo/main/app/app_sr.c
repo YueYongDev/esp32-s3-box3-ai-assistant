@@ -20,6 +20,7 @@
 #include "esp_process_sdkconfig.h"
 #include "esp_afe_sr_models.h"
 #include "esp_mn_models.h"
+#include "esp_mn_speech_commands.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "esp_afe_sr_iface.h"
@@ -34,6 +35,13 @@ static const char *TAG = "app_sr";
 static esp_afe_sr_iface_t *afe_handle = NULL;
 static srmodel_list_t *models = NULL;
 static bool manul_detect_flag = false;
+static volatile bool custom_wake_enabled = false;
+static volatile TickType_t followup_timeout_ticks = 0;
+
+/* The AFE emits roughly 30 ms frames. Waiting for 100 silent frames made
+ * every turn feel several seconds late. 26 frames keeps enough tail audio
+ * for natural Mandarin while committing in about 0.8 seconds. */
+#define VAD_END_SILENCE_FRAMES 26
 
 sr_data_t *g_sr_data = NULL;
 
@@ -78,7 +86,9 @@ static void audio_feed_task(void *arg)
             /* Feed samples of an audio stream to the AFE_SR */
             afe_handle->feed(afe_data, audio_buffer);
         }
-        audio_record_save(audio_buffer, audio_chunksize);
+        /* Recording uses the AFE output in audio_detect_task. Saving a fixed
+         * raw microphone channel here can be nearly silent when WakeNet has
+         * selected the other physical microphone. */
     }
 }
 
@@ -89,6 +99,9 @@ static void audio_detect_task(void *arg)
     static uint8_t frame_keep = 0;
 
     bool detect_flag = false;
+    bool speech_started = false;
+    bool wait_for_question = false;
+    TickType_t no_speech_deadline = 0;
     esp_afe_sr_data_t *afe_data = arg;
 
     while (true) {
@@ -101,6 +114,42 @@ static void audio_detect_task(void *arg)
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
         }
+        /* res->data is the single-channel, selected and enhanced AFE signal
+         * that WakeNet/VAD actually heard. Use it for cloud transcription. */
+        audio_record_save_afe(res->data, (size_t)res->data_size);
+        /* "嗨，伊森" is implemented with the local Chinese MultiNet grammar.
+         * This is a practical on-device trigger while a trained custom
+         * WakeNet coefficient is unavailable. Nothing is sent to the cloud. */
+        if (!detect_flag && custom_wake_enabled && g_sr_data->multinet && g_sr_data->model_data) {
+            esp_mn_state_t wake_state = g_sr_data->multinet->detect(g_sr_data->model_data, res->data);
+            if (ESP_MN_STATE_DETECTED == wake_state) {
+                esp_mn_results_t *wake_result = g_sr_data->multinet->get_results(g_sr_data->model_data);
+                if (wake_result && wake_result->num > 0 &&
+                    (wake_result->command_id[0] == 1 || wake_result->command_id[0] == 2)) {
+                    ESP_LOGI(TAG, "Custom local wake phrase detected: id=%d (prob=%.3f)",
+                             wake_result->command_id[0], wake_result->prob[0]);
+                    custom_wake_enabled = false;
+                    g_sr_data->multinet->clean(g_sr_data->model_data);
+                    detect_flag = true;
+                    speech_started = false;
+                    wait_for_question = true;
+                    frame_keep = 0;
+                    sr_result_t result = {
+                        .wakenet_mode = WAKENET_DETECTED,
+                        .state = ESP_MN_STATE_DETECTING,
+                        .command_id = 0,
+                    };
+                    xQueueSend(g_sr_data->result_que, &result, 0);
+                }
+            } else if (ESP_MN_STATE_TIMEOUT == wake_state) {
+                /* MultiNet command recognition uses a finite recognition
+                 * window. Re-arm it continuously while the assistant is in
+                 * standby; otherwise it silently stops listening after the
+                 * first window expires. */
+                g_sr_data->multinet->clean(g_sr_data->model_data);
+            }
+        }
+
         if (res->wakeup_state == WAKENET_DETECTED) {
             ESP_LOGI(TAG,  "wakeword detected");
             sr_result_t result = {
@@ -110,9 +159,25 @@ static void audio_detect_task(void *arg)
             };
             xQueueSend(g_sr_data->result_que, &result, 0);
         } else if (res->wakeup_state == WAKENET_CHANNEL_VERIFIED || manul_detect_flag) {
+            bool manual_start = manul_detect_flag;
             detect_flag = true;
-            if (manul_detect_flag) {
+            speech_started = false;
+            /* For a real WakeNet event, discard the spoken "Hi ESP" before
+             * recording the user's question. A touch start has no prefix. */
+            wait_for_question = !manual_start;
+            custom_wake_enabled = false;
+            if (manual_start) {
                 manul_detect_flag = false;
+                TickType_t timeout = followup_timeout_ticks;
+                followup_timeout_ticks = 0;
+                no_speech_deadline = timeout ? xTaskGetTickCount() + timeout : 0;
+                /* A hands-free follow-up starts immediately after speaker
+                 * playback. AFE/VAD can still report the playback tail as
+                 * speech for several frames. Wait for its first silence and
+                 * discard that tail before accepting the user's next turn. */
+                if (timeout) {
+                    wait_for_question = true;
+                }
                 sr_result_t result = {
                     .wakenet_mode = WAKENET_DETECTED,
                     .state = ESP_MN_STATE_DETECTING,
@@ -127,6 +192,55 @@ static void audio_detect_task(void *arg)
 
         if (true == detect_flag) {
 
+            /* Wait until the wake phrase itself has ended, then clear it from
+             * the recording so Qwen receives only the user's actual request. */
+            if (wait_for_question) {
+                if (AFE_VAD_SILENCE == res->vad_state) {
+                    wait_for_question = false;
+                    audio_record_discard_prefix();
+                    ESP_LOGI(TAG, "Wake/playback tail released; waiting for question");
+                } else if (no_speech_deadline &&
+                           (int32_t)(xTaskGetTickCount() - no_speech_deadline) >= 0) {
+                    ESP_LOGI(TAG, "Follow-up playback-release window expired");
+                    sr_result_t result = {
+                        .wakenet_mode = WAKENET_NO_DETECT,
+                        .state = ESP_MN_STATE_TIMEOUT,
+                        .command_id = -1,
+                    };
+                    xQueueSend(g_sr_data->result_que, &result, 0);
+                    detect_flag = false;
+                    wait_for_question = false;
+                    no_speech_deadline = 0;
+                }
+                continue;
+            }
+
+            if (AFE_VAD_SPEECH == res->vad_state) {
+                speech_started = true;
+                no_speech_deadline = 0;
+            }
+
+            /* Do not time out before the user has actually started talking.
+             * This lets hands-free listening remain armed indefinitely. */
+            if (!speech_started) {
+                if (no_speech_deadline &&
+                    (int32_t)(xTaskGetTickCount() - no_speech_deadline) >= 0) {
+                    ESP_LOGI(TAG, "Follow-up listening window expired");
+                    sr_result_t result = {
+                        .wakenet_mode = WAKENET_NO_DETECT,
+                        .state = ESP_MN_STATE_TIMEOUT,
+                        .command_id = -1,
+                    };
+                    xQueueSend(g_sr_data->result_que, &result, 0);
+                    detect_flag = false;
+                    no_speech_deadline = 0;
+                    continue;
+                }
+                frame_keep = 0;
+                local_state = res->vad_state;
+                continue;
+            }
+
             if (local_state != res->vad_state) {
                 local_state = res->vad_state;
                 frame_keep = 0;
@@ -134,15 +248,16 @@ static void audio_detect_task(void *arg)
                 frame_keep++;
             }
 
-            if ((100 == frame_keep) && (AFE_VAD_SILENCE == res->vad_state)) {
+            if ((VAD_END_SILENCE_FRAMES == frame_keep) && (AFE_VAD_SILENCE == res->vad_state)) {
+                ESP_LOGI(TAG, "End of speech after %d silent VAD frames", VAD_END_SILENCE_FRAMES);
                 sr_result_t result = {
                     .wakenet_mode = WAKENET_NO_DETECT,
                     .state = ESP_MN_STATE_TIMEOUT,
                     .command_id = 0,
                 };
                 xQueueSend(g_sr_data->result_que, &result, 0);
-                g_sr_data->afe_handle->enable_wakenet(afe_data);
                 detect_flag = false;
+                speech_started = false;
                 continue;
             }
         }
@@ -198,8 +313,15 @@ esp_err_t app_sr_start(bool record_en)
     g_sr_data->afe_data = afe_data;
 
     g_sr_data->lang = SR_LANG_MAX;
-    ret = app_sr_set_language(SR_LANG_EN);
+    ret = app_sr_set_language(SR_LANG_CN);
     ESP_GOTO_ON_FALSE(ESP_OK == ret, ESP_FAIL, err, TAG,  "Failed to set language");
+
+    /* Use Espressif's factory-trained WakeNet coefficient. Unlike the custom
+     * MultiNet experiment, this path is purpose-built for always-on wake-word
+     * detection and is the same mechanism used by the original firmware. */
+    custom_wake_enabled = false;
+    afe_handle->enable_wakenet(afe_data);
+    ESP_LOGI(TAG, "Factory WakeNet ready: Hi ESP");
 
     ret_val = xTaskCreatePinnedToCore(&audio_feed_task, "Feed Task", 8 * 1024, (void *)afe_data, 5, &g_sr_data->feed_task, 0);
     ESP_GOTO_ON_FALSE(pdPASS == ret_val, ESP_FAIL, err, TAG,  "Failed create audio feed task");
@@ -270,6 +392,36 @@ esp_err_t app_sr_get_result(sr_result_t *result, TickType_t xTicksToWait)
 esp_err_t app_sr_start_once(void)
 {
     ESP_RETURN_ON_FALSE(NULL != g_sr_data, ESP_ERR_INVALID_STATE, TAG, "SR is not running");
+    followup_timeout_ticks = 0;
     manul_detect_flag = true;
+    return ESP_OK;
+}
+
+esp_err_t app_sr_start_followup(uint32_t timeout_ms)
+{
+    ESP_RETURN_ON_FALSE(NULL != g_sr_data, ESP_ERR_INVALID_STATE, TAG, "SR is not running");
+    followup_timeout_ticks = pdMS_TO_TICKS(timeout_ms);
+    manul_detect_flag = true;
+    return ESP_OK;
+}
+
+esp_err_t app_sr_set_wakenet_enabled(bool enabled)
+{
+    ESP_RETURN_ON_FALSE(NULL != g_sr_data && NULL != g_sr_data->afe_data,
+                        ESP_ERR_INVALID_STATE, TAG, "SR is not running");
+    custom_wake_enabled = false;
+    if (enabled) {
+        g_sr_data->afe_handle->enable_wakenet(g_sr_data->afe_data);
+    } else {
+        g_sr_data->afe_handle->disable_wakenet(g_sr_data->afe_data);
+    }
+    ESP_LOGI(TAG, "Factory Hi ESP WakeNet %s", enabled ? "enabled" : "disabled");
+    return ESP_OK;
+}
+
+esp_err_t app_sr_set_wake_sensitivity(int level)
+{
+    ESP_RETURN_ON_FALSE(NULL != g_sr_data, ESP_ERR_INVALID_STATE, TAG, "SR is not running");
+    ESP_LOGI(TAG, "Hi ESP uses the factory-trained WakeNet threshold (UI level %d ignored)", level);
     return ESP_OK;
 }

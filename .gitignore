@@ -1,0 +1,28 @@
+# ESP-IDF build output
+build/
+build-*/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Generated factory NVS output may contain local credentials
+factory_nvs/build/
+factory_nvs/sdkconfig
+factory_nvs/managed_components/
+*.bin
+*.elf
+*.map
+
+# Local settings and secrets
+.env
+.env.*
+config.local.*
+secrets.*
+credentials.*
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+

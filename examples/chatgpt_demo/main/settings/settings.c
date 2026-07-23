@@ -76,10 +76,9 @@ esp_err_t settings_read_parameter_from_nvs(void)
 
     nvs_close(my_handle);
 
-    ESP_LOGI(TAG, "stored ssid:%s", g_sys_param.ssid);
-    ESP_LOGI(TAG, "stored password:%s", g_sys_param.password);
-    ESP_LOGI(TAG, "stored OpenAI:%s", g_sys_param.key);
-    ESP_LOGI(TAG, "stored Base URL:%s", g_sys_param.url);
+    ESP_LOGI(TAG, "Credentials loaded: ssid=%s, password=<redacted>, api_key=<redacted>",
+             g_sys_param.ssid);
+    ESP_LOGI(TAG, "Cloud endpoint loaded (%u bytes)", (unsigned)strlen(g_sys_param.url));
     return ESP_OK;
 
 err:

@@ -69,6 +69,9 @@ esp_err_t app_sr_start(bool record_en);
 esp_err_t app_sr_stop(void);
 esp_err_t app_sr_get_result(sr_result_t *result, TickType_t xTicksToWait);
 esp_err_t app_sr_start_once(void);
+esp_err_t app_sr_start_followup(uint32_t timeout_ms);
+esp_err_t app_sr_set_wakenet_enabled(bool enabled);
+esp_err_t app_sr_set_wake_sensitivity(int level);
 
 #ifdef __cplusplus
 }
