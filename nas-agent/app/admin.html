@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>BOX-3 · 家庭 Agent 控制台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="#overview" aria-label="BOX-3 控制台首页">
+        <span class="brand-mark">B3</span>
+        <span><b>BOX-3</b><small>NAS AGENT</small></span>
+      </a>
+      <nav aria-label="主导航">
+        <button class="nav-item active" data-view="overview"><i>01</i><span>运行总览</span></button>
+        <button class="nav-item" data-view="simulator"><i>02</i><span>对话模拟</span></button>
+        <button class="nav-item" data-view="conversations"><i>03</i><span>会话记录</span></button>
+        <button class="nav-item" data-view="mcp"><i>04</i><span>MCP 服务</span></button>
+        <button class="nav-item" data-view="skills"><i>05</i><span>Skills</span></button>
+        <button class="nav-item" data-view="models"><i>06</i><span>模型与语音</span></button>
+        <button class="nav-item" data-view="diagnostics"><i>07</i><span>诊断日志</span></button>
+      </nav>
+      <div class="rail-foot">
+        <span class="presence"><i></i><b id="runtimeState">正在连接</b></span>
+        <button class="quiet" id="logoutButton">退出</button>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div>
+          <p class="eyebrow" id="viewEyebrow">CONTROL PLANE / 01</p>
+          <h1 id="viewTitle">运行总览</h1>
+        </div>
+        <div class="top-actions">
+          <span class="runtime-pill" id="runtimePill">PI RPC · 检查中</span>
+          <button class="icon-button" id="refreshButton" title="刷新当前页面">↻</button>
+        </div>
+      </header>
+
+      <section class="view active" id="view-overview">
+        <div class="hero">
+          <div>
+            <span class="kicker">HOME AGENT / ONLINE</span>
+            <h2>让 BOX-3 成为<br><em>家里的执行入口。</em></h2>
+            <p>ESP 负责听与说，Pi 负责思考和调用工具。MCP、Skills、会话和模型都在这里统一管理。</p>
+          </div>
+          <div class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="metric-grid">
+          <article class="metric"><span>ACTIVE</span><b id="metricActive">—</b><small>当前连接</small></article>
+          <article class="metric"><span>SESSIONS</span><b id="metricSessions">—</b><small>累计会话</small></article>
+          <article class="metric"><span>UTTERANCES</span><b id="metricTurns">—</b><small>语音轮次</small></article>
+          <article class="metric"><span>CATALOG</span><b id="metricCatalog">—</b><small>MCP + Skills</small></article>
+          <article class="metric danger-metric"><span>ERRORS</span><b id="metricErrors">—</b><small>保留期内</small></article>
+        </div>
+        <div class="split-grid">
+          <article class="panel">
+            <div class="panel-head"><div><span class="section-no">A</span><h3>Agent 运行栈</h3></div><span class="tag green">LIVE</span></div>
+            <div id="providerStack" class="stack-list"></div>
+          </article>
+          <article class="panel">
+            <div class="panel-head"><div><span class="section-no">B</span><h3>能力目录</h3></div><button class="text-button" data-jump="mcp">管理能力 →</button></div>
+            <div class="catalog-summary">
+              <div><small>MCP SERVERS</small><b id="overviewMcp">—</b><p>通过 pi-mcp-adapter 接入</p></div>
+              <div><small>AGENT SKILLS</small><b id="overviewSkills">—</b><p>由 Pi 按需读取</p></div>
+            </div>
+            <p class="note" id="overviewNote">正在读取运行状态…</p>
+          </article>
+        </div>
+        <article class="panel conversation-preview">
+          <div class="panel-head"><div><span class="section-no">C</span><h3>最近的对话</h3></div><button class="text-button" data-jump="conversations">查看全部 →</button></div>
+          <div id="recentSessions" class="session-strip"></div>
+        </article>
+      </section>
+
+      <section class="view" id="view-simulator">
+        <div class="page-intro">
+          <div><span class="kicker">ESP CONVERSATION LAB</span><h2>在浏览器里，<em>直接和同一个 Agent 对话。</em></h2></div>
+          <p>模拟器与真实 ESP 共用 Pi、MCP、Skills 和消息存储，只跳过 ASR/TTS。适合测试工具调用和提示词。</p>
+        </div>
+        <div class="sim-layout">
+          <article class="panel chat-panel">
+            <div class="panel-head">
+              <div><span class="status-dot"></span><div><h3>BOX-3 模拟设备</h3><small id="simSessionLabel">尚未创建会话</small></div></div>
+              <button class="quiet" id="newSimButton">新会话</button>
+            </div>
+            <div class="chat-log" id="simMessages"><div class="chat-empty"><b>按下发送，建立一条真实 Pi 会话</b><span>例如：列出米家里所有在线的灯</span></div></div>
+            <form class="composer" id="simForm">
+              <textarea id="simInput" rows="2" placeholder="输入你想对 BOX-3 说的话…"></textarea>
+              <button class="send-button" id="simSend" type="submit">发送 <span>↗</span></button>
+            </form>
+          </article>
+          <aside class="panel tool-trace">
+            <div class="panel-head"><div><span class="section-no">T</span><h3>工具轨迹</h3></div><span class="tag" id="toolCount">0 CALLS</span></div>
+            <div id="simTools" class="trace-list"><p class="empty">工具调用将在这里逐项显示。</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view" id="view-conversations">
+        <div class="page-intro">
+          <div><span class="kicker">SHARED CONVERSATION MEMORY</span><h2>ESP 和模拟器，<em>一条时间线。</em></h2></div>
+          <p>查看你与实体设备的完整对话，也可以核对后台模拟结果。正文保存在 NAS 本地数据库。</p>
+        </div>
+        <div class="conversation-layout">
+          <article class="panel sessions-panel">
+            <div class="filter-row">
+              <button class="filter active" data-source="all">全部</button>
+              <button class="filter" data-source="esp">ESP</button>
+              <button class="filter" data-source="admin_simulator">模拟器</button>
+            </div>
+            <div id="sessionList" class="session-list"></div>
+          </article>
+          <article class="panel transcript-panel">
+            <div class="panel-head" id="conversationHead"><div><h3>选择一条会话</h3><small>对话正文和运行信息会显示在这里</small></div></div>
+            <div class="transcript" id="conversationMessages"><p class="empty">尚未选择会话。</p></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="view" id="view-mcp">
+        <div class="page-intro">
+          <div><span class="kicker">PI MCP ADAPTER</span><h2>接入服务，<em>不用再写 Python 工具层。</em></h2></div>
+          <p>支持 stdio、HTTP/SSE 和 Unix Socket。保存后 Pi 会话自动重建，密钥只写入 NAS 数据卷且不会回显。</p>
+        </div>
+        <div class="toolbar">
+          <div class="search-wrap"><span>⌕</span><input id="mcpSearch" placeholder="搜索 MCP 服务"></div>
+          <button class="primary" id="addMcpButton">＋ 添加 MCP</button>
+        </div>
+        <div id="mcpGrid" class="resource-grid"></div>
+      </section>
+
+      <section class="view" id="view-skills">
+        <div class="page-intro">
+          <div><span class="kicker">PI AGENT SKILLS</span><h2>把工作方法，<em>交给 Pi 按需加载。</em></h2></div>
+          <p>内置 Skill 可启停；后台创建的 Skill 还可以继续编辑和删除。每次变更都会应用到下一条 Pi 会话。</p>
+        </div>
+        <div class="toolbar">
+          <div class="search-wrap"><span>⌕</span><input id="skillSearch" placeholder="搜索 Skills"></div>
+          <button class="primary" id="addSkillButton">＋ 新建 Skill</button>
+        </div>
+        <div id="skillGrid" class="resource-grid"></div>
+      </section>
+
+      <section class="view" id="view-models">
+        <div class="page-intro">
+          <div><span class="kicker">MODEL ROUTING & VOICE</span><h2>调整大脑，<em>也调整声音。</em></h2></div>
+          <p>模型配置保存到 NAS 数据卷；LLM 变更会回收现有 Pi 会话，下一次请求使用新配置。</p>
+        </div>
+        <form class="model-grid" id="modelForm">
+          <article class="panel model-card">
+            <div class="panel-head"><div><span class="section-no">A</span><h3>语音识别 / ASR</h3></div><span class="tag" id="asrKeyTag">NO KEY</span></div>
+            <label>Provider<select id="asrProvider"><option value="aliyun_model_studio">阿里云百炼</option><option value="openai_compatible">OpenAI Compatible</option></select></label>
+            <label>Base URL<input id="asrBaseUrl" type="url" required></label>
+            <label>Model<input id="asrModel" required></label>
+            <div class="field-pair"><label>Language<input id="asrLanguage"></label><label class="check-field"><input id="asrEnableItn" type="checkbox"><span>启用 ITN</span></label></div>
+            <label>API Key<input id="asrApiKey" type="password" autocomplete="new-password" placeholder="留空保持现有密钥"></label>
+          </article>
+          <article class="panel model-card accent-card">
+            <div class="panel-head"><div><span class="section-no">L</span><h3>Pi 的语言模型</h3></div><span class="tag" id="llmKeyTag">NO KEY</span></div>
+            <label>Provider<input value="OpenAI Compatible / Pi custom provider" disabled></label>
+            <label>Base URL<input id="llmBaseUrl" type="url" required></label>
+            <label>Model<input id="llmModel" required></label>
+            <label>API Key<input id="llmApiKey" type="password" autocomplete="new-password" placeholder="留空保持现有密钥"></label>
+          </article>
+          <article class="panel model-card">
+            <div class="panel-head"><div><span class="section-no">T</span><h3>语音合成 / TTS</h3></div><span class="tag" id="ttsKeyTag">NO KEY</span></div>
+            <label>Provider<select id="ttsProvider"><option value="aliyun_model_studio">阿里云百炼</option><option value="openai_compatible">OpenAI Compatible</option></select></label>
+            <label>Base URL<input id="ttsBaseUrl" type="url" required></label>
+            <label>Model<input id="ttsModel" required></label>
+            <div class="field-pair"><label>Language<input id="ttsLanguageType"></label><label>Format<input id="ttsResponseFormat"></label></div>
+            <label>API Key<input id="ttsApiKey" type="password" autocomplete="new-password" placeholder="留空保持现有密钥"></label>
+          </article>
+          <div class="form-footer">
+            <span id="modelStatus">密钥不会回显；留空表示保留原值。</span>
+            <button class="primary" id="saveModelsButton" type="submit">保存模型配置</button>
+          </div>
+        </form>
+        <div class="split-grid model-extras">
+          <article class="panel">
+            <div class="panel-head"><div><span class="section-no">V</span><h3>BOX-3 音色</h3></div><span class="tag green" id="voiceCurrent">—</span></div>
+            <label>Qwen3-TTS-Flash Voice<select id="voiceSelect"></select></label>
+            <p class="note" id="voiceDescription">正在读取音色目录…</p>
+            <button class="primary" id="saveVoiceButton">应用到下一次回答</button>
+          </article>
+          <article class="panel">
+            <div class="panel-head"><div><span class="section-no">M</span><h3>米家认证</h3></div><span class="tag" id="mijiaTag">检查中</span></div>
+            <p class="note" id="mijiaMessage">正在检查米家登录状态…</p>
+            <button class="primary" id="mijiaLoginButton">开始扫码登录</button>
+            <div class="qr" id="mijiaQrWrap"><img id="mijiaQr" alt="米家登录二维码"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="view" id="view-diagnostics">
+        <div class="page-intro">
+          <div><span class="kicker">EVENT STREAM</span><h2>出问题时，<em>这里先说真话。</em></h2></div>
+          <p>Pi 进程、扩展、MCP、语音链路和设备连接事件都记录在同一条诊断流中。</p>
+        </div>
+        <div class="toolbar">
+          <div class="filter-row">
+            <button class="filter active" data-level="">全部</button>
+            <button class="filter" data-level="error">错误</button>
+            <button class="filter" data-level="warning">警告</button>
+            <button class="filter" data-level="info">信息</button>
+          </div>
+        </div>
+        <article class="panel event-panel"><div id="eventList" class="event-list"></div></article>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="mcpDialog">
+    <form method="dialog" class="dialog-card" id="mcpForm">
+      <div class="dialog-head"><div><span class="kicker">MCP SERVER</span><h2 id="mcpDialogTitle">添加 MCP</h2></div><button class="dialog-close" value="cancel" type="button">×</button></div>
+      <div class="dialog-body">
+        <div class="field-pair"><label>服务名称<input id="mcpName" pattern="[a-z0-9_]+(?:-[a-z0-9_]+)*" required placeholder="home-assistant"></label><label>传输方式<select id="mcpTransport"><option value="command">stdio / command</option><option value="url">HTTP / SSE</option><option value="socket">Unix Socket</option></select></label></div>
+        <label id="mcpTargetLabel">Command<input id="mcpTarget" required placeholder="npx"></label>
+        <label id="mcpArgsLabel">Arguments（每行一个）<textarea id="mcpArgs" rows="4" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;/data"></textarea></label>
+        <div class="field-pair"><label>Lifecycle<select id="mcpLifecycle"><option value="lazy">lazy</option><option value="eager">eager</option><option value="keep-alive">keep-alive</option><option value="lazy-keep-alive">lazy-keep-alive</option></select></label><label>Direct Tools<input id="mcpDirectTools" placeholder="留空 / * / tool_a, tool_b"></label></div>
+        <label>环境变量 / Headers（每行 KEY=VALUE）<textarea id="mcpSecrets" rows="4" placeholder="API_TOKEN=…"></textarea></label>
+        <label class="inline-check"><input id="mcpEnabled" type="checkbox" checked><span>立即启用此服务</span></label>
+      </div>
+      <div class="dialog-actions"><span id="mcpFormStatus"></span><button class="quiet dialog-cancel" type="button">取消</button><button class="primary" type="submit">保存并重载 Pi</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="skillDialog">
+    <form method="dialog" class="dialog-card large-dialog" id="skillForm">
+      <div class="dialog-head"><div><span class="kicker">AGENT SKILL</span><h2 id="skillDialogTitle">新建 Skill</h2></div><button class="dialog-close" value="cancel" type="button">×</button></div>
+      <div class="dialog-body">
+        <label>Skill 名称<input id="skillName" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required placeholder="morning-briefing"></label>
+        <label>触发说明<textarea id="skillDescription" rows="3" required placeholder="用户询问今天安排或早间简报时使用。"></textarea></label>
+        <label>Skill 正文<textarea id="skillBody" class="code-editor" rows="15" required placeholder="# 工作流程&#10;&#10;1. …"></textarea></label>
+      </div>
+      <div class="dialog-actions"><span id="skillFormStatus"></span><button class="quiet dialog-cancel" type="button">取消</button><button class="primary" type="submit">保存并重载 Pi</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <script src="/admin/assets/admin.js"></script>
+</body>
+</html>

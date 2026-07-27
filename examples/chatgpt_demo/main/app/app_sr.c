@@ -5,6 +5,7 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,11 +38,18 @@ static srmodel_list_t *models = NULL;
 static bool manul_detect_flag = false;
 static volatile bool custom_wake_enabled = false;
 static volatile TickType_t followup_timeout_ticks = 0;
+static volatile bool cancel_listening_requested = false;
 
 /* The AFE emits roughly 30 ms frames. Waiting for 100 silent frames made
  * every turn feel several seconds late. 26 frames keeps enough tail audio
  * for natural Mandarin while committing in about 0.8 seconds. */
 #define VAD_END_SILENCE_FRAMES 26
+
+/* Follow-up mode starts while the room may still contain a short speaker
+ * echo, codec switching noise, or an isolated VAD glitch. Do not promote one
+ * 32 ms AFE frame into a user turn; require about 190 ms of continuous speech
+ * first. The already-buffered leading frames are retained once confirmed. */
+#define FOLLOWUP_SPEECH_CONFIRM_FRAMES 6
 
 sr_data_t *g_sr_data = NULL;
 
@@ -100,6 +108,8 @@ static void audio_detect_task(void *arg)
 
     bool detect_flag = false;
     bool speech_started = false;
+    bool followup_mode = false;
+    uint8_t speech_confirm_frames = 0;
     bool wait_for_question = false;
     TickType_t no_speech_deadline = 0;
     esp_afe_sr_data_t *afe_data = arg;
@@ -117,6 +127,28 @@ static void audio_detect_task(void *arg)
         /* res->data is the single-channel, selected and enhanced AFE signal
          * that WakeNet/VAD actually heard. Use it for cloud transcription. */
         audio_record_save_afe(res->data, (size_t)res->data_size);
+
+        if (cancel_listening_requested) {
+            cancel_listening_requested = false;
+            manul_detect_flag = false;
+            followup_timeout_ticks = 0;
+            detect_flag = false;
+            speech_started = false;
+            followup_mode = false;
+            speech_confirm_frames = 0;
+            wait_for_question = false;
+            no_speech_deadline = 0;
+            frame_keep = 0;
+            g_sr_data->afe_handle->enable_wakenet(afe_data);
+            sr_result_t result = {
+                .wakenet_mode = WAKENET_NO_DETECT,
+                .state = ESP_MN_STATE_TIMEOUT,
+                .command_id = -1,
+            };
+            xQueueSend(g_sr_data->result_que, &result, 0);
+            ESP_LOGI(TAG, "Active/follow-up listening cancelled");
+            continue;
+        }
         /* "嗨，伊森" is implemented with the local Chinese MultiNet grammar.
          * This is a practical on-device trigger while a trained custom
          * WakeNet coefficient is unavailable. Nothing is sent to the cloud. */
@@ -132,6 +164,8 @@ static void audio_detect_task(void *arg)
                     g_sr_data->multinet->clean(g_sr_data->model_data);
                     detect_flag = true;
                     speech_started = false;
+                    followup_mode = false;
+                    speech_confirm_frames = 0;
                     wait_for_question = true;
                     frame_keep = 0;
                     sr_result_t result = {
@@ -162,6 +196,8 @@ static void audio_detect_task(void *arg)
             bool manual_start = manul_detect_flag;
             detect_flag = true;
             speech_started = false;
+            followup_mode = false;
+            speech_confirm_frames = 0;
             /* For a real WakeNet event, discard the spoken "Hi ESP" before
              * recording the user's question. A touch start has no prefix. */
             wait_for_question = !manual_start;
@@ -171,6 +207,7 @@ static void audio_detect_task(void *arg)
                 TickType_t timeout = followup_timeout_ticks;
                 followup_timeout_ticks = 0;
                 no_speech_deadline = timeout ? xTaskGetTickCount() + timeout : 0;
+                followup_mode = timeout != 0;
                 /* A hands-free follow-up starts immediately after speaker
                  * playback. AFE/VAD can still report the playback tail as
                  * speech for several frames. Wait for its first silence and
@@ -209,15 +246,35 @@ static void audio_detect_task(void *arg)
                     };
                     xQueueSend(g_sr_data->result_que, &result, 0);
                     detect_flag = false;
+                    followup_mode = false;
+                    speech_confirm_frames = 0;
                     wait_for_question = false;
                     no_speech_deadline = 0;
                 }
                 continue;
             }
 
-            if (AFE_VAD_SPEECH == res->vad_state) {
-                speech_started = true;
-                no_speech_deadline = 0;
+            if (!speech_started && AFE_VAD_SPEECH == res->vad_state) {
+                if (speech_confirm_frames < UINT8_MAX) {
+                    speech_confirm_frames++;
+                }
+                if (!followup_mode ||
+                    speech_confirm_frames >= FOLLOWUP_SPEECH_CONFIRM_FRAMES) {
+                    speech_started = true;
+                    no_speech_deadline = 0;
+                    ESP_LOGI(TAG, "User speech confirmed after %u VAD frames",
+                             (unsigned)speech_confirm_frames);
+                }
+            } else if (!speech_started && speech_confirm_frames > 0) {
+                /* A short burst followed by silence is most likely speaker
+                 * tail or room noise. Remove it so it cannot later be sent
+                 * together with another transient. */
+                ESP_LOGI(TAG, "Ignored short follow-up burst (%u VAD frames)",
+                         (unsigned)speech_confirm_frames);
+                speech_confirm_frames = 0;
+                if (followup_mode) {
+                    audio_record_discard_prefix();
+                }
             }
 
             /* Do not time out before the user has actually started talking.
@@ -233,6 +290,8 @@ static void audio_detect_task(void *arg)
                     };
                     xQueueSend(g_sr_data->result_que, &result, 0);
                     detect_flag = false;
+                    followup_mode = false;
+                    speech_confirm_frames = 0;
                     no_speech_deadline = 0;
                     continue;
                 }
@@ -258,6 +317,8 @@ static void audio_detect_task(void *arg)
                 xQueueSend(g_sr_data->result_que, &result, 0);
                 detect_flag = false;
                 speech_started = false;
+                followup_mode = false;
+                speech_confirm_frames = 0;
                 continue;
             }
         }
@@ -402,6 +463,13 @@ esp_err_t app_sr_start_followup(uint32_t timeout_ms)
     ESP_RETURN_ON_FALSE(NULL != g_sr_data, ESP_ERR_INVALID_STATE, TAG, "SR is not running");
     followup_timeout_ticks = pdMS_TO_TICKS(timeout_ms);
     manul_detect_flag = true;
+    return ESP_OK;
+}
+
+esp_err_t app_sr_cancel_listening(void)
+{
+    ESP_RETURN_ON_FALSE(NULL != g_sr_data, ESP_ERR_INVALID_STATE, TAG, "SR is not running");
+    cancel_listening_requested = true;
     return ESP_OK;
 }
 

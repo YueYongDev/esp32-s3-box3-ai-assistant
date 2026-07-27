@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>登录 / BOX-3 NAS Agent</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0e11;
+      --panel: #14191f;
+      --line: #28313a;
+      --text: #edf3f7;
+      --muted: #8e9ba6;
+      --green: #5ee6a8;
+      --blue: #7bb8ff;
+      --red: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    html { height: 100%; }
+    body {
+      min-height: 100%;
+      min-height: 100dvh;
+      margin: 0;
+      background:
+        linear-gradient(rgba(123,184,255,.035) 1px,transparent 1px),
+        linear-gradient(90deg,rgba(123,184,255,.035) 1px,transparent 1px),
+        radial-gradient(circle at 18% 18%,rgba(94,230,168,.09),transparent 31%),
+        var(--bg);
+      background-size: 36px 36px,36px 36px,auto,auto;
+      color: var(--text);
+      font-family: ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      overflow-x: hidden;
+    }
+    .shell {
+      width: min(960px,100%);
+      display: grid;
+      grid-template-columns: minmax(260px,.9fr) minmax(320px,1.1fr);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--line);
+      box-shadow: 0 28px 80px rgba(0,0,0,.42);
+      animation: boot .55s cubic-bezier(.2,.8,.2,1) both;
+    }
+    .identity, .login { background: var(--panel); }
+    .identity {
+      position: relative;
+      min-height: 530px;
+      padding: 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+    .identity::before {
+      content: "";
+      position: absolute;
+      width: 290px;
+      height: 290px;
+      left: -140px;
+      bottom: -120px;
+      border: 1px solid rgba(94,230,168,.22);
+      border-radius: 50%;
+      box-shadow:
+        0 0 0 42px rgba(94,230,168,.035),
+        0 0 0 84px rgba(94,230,168,.02);
+    }
+    .eyebrow {
+      color: var(--green);
+      font-size: 11px;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 18px 0 12px;
+      max-width: 340px;
+      font-size: clamp(34px,5vw,58px);
+      line-height: .92;
+      letter-spacing: -.075em;
+    }
+    .intro {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.8;
+      max-width: 330px;
+    }
+    .signal { position: relative; z-index: 1; }
+    .wave {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 14px;
+    }
+    .wave i {
+      display: block;
+      width: 3px;
+      border-radius: 3px;
+      background: var(--green);
+      box-shadow: 0 0 12px rgba(94,230,168,.38);
+      animation: pulse 1.35s ease-in-out infinite alternate;
+    }
+    .wave i:nth-child(1),.wave i:nth-child(9) { height: 8px; animation-delay: -.8s; }
+    .wave i:nth-child(2),.wave i:nth-child(8) { height: 18px; animation-delay: -.5s; }
+    .wave i:nth-child(3),.wave i:nth-child(7) { height: 30px; animation-delay: -.2s; }
+    .wave i:nth-child(4),.wave i:nth-child(6) { height: 42px; animation-delay: -.7s; }
+    .wave i:nth-child(5) { height: 24px; animation-delay: -.3s; }
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 10px;
+      letter-spacing: .1em;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 13px var(--green);
+    }
+    .login {
+      min-height: 530px;
+      padding: clamp(34px,6vw,72px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .login-head { margin-bottom: 30px; }
+    .login-head span { color: var(--blue); font-size: 11px; letter-spacing: .11em; }
+    h2 { margin: 8px 0 0; font-size: 24px; letter-spacing: -.04em; }
+    form { display: grid; gap: 18px; }
+    label { display: grid; gap: 8px; }
+    label > span {
+      color: var(--muted);
+      font-size: 10px;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    .field { position: relative; }
+    input {
+      width: 100%;
+      height: 48px;
+      border: 1px solid #35414c;
+      border-radius: 7px;
+      padding: 0 46px 0 13px;
+      background: #10151a;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      transition: border-color .16s,box-shadow .16s;
+    }
+    input:focus {
+      outline: 0;
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(123,184,255,.08);
+    }
+    .reveal {
+      position: absolute;
+      top: 50%;
+      right: 9px;
+      transform: translateY(-50%);
+      border: 0;
+      padding: 7px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 10px;
+      cursor: pointer;
+    }
+    .reveal:hover { color: var(--blue); }
+    .submit {
+      height: 48px;
+      border: 1px solid #2f8f69;
+      border-radius: 7px;
+      margin-top: 3px;
+      background: #17392e;
+      color: var(--green);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background .16s,transform .16s;
+    }
+    .submit:hover { background: #1d493b; transform: translateY(-1px); }
+    .submit:disabled { opacity: .55; cursor: wait; transform: none; }
+    .message {
+      min-height: 18px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+    .message.error { color: var(--red); }
+    .message.ok { color: var(--green); }
+    .foot {
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.7;
+    }
+    @keyframes boot {
+      from { opacity: 0; transform: translateY(14px) scale(.99); }
+      to { opacity: 1; transform: none; }
+    }
+    @keyframes pulse {
+      to { transform: scaleY(.55); opacity: .5; }
+    }
+    @media (max-width: 720px) {
+      body { padding: 14px; place-items: start center; }
+      .shell { grid-template-columns: 1fr; }
+      .identity { min-height: 260px; padding: 28px; }
+      h1 { font-size: 42px; }
+      .signal { margin-top: 38px; }
+      .login { min-height: auto; padding: 34px 28px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .shell, .wave i { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="identity">
+      <div>
+        <div class="eyebrow">Private voice infrastructure</div>
+        <h1>BOX-3<br>NAS AGENT</h1>
+        <p class="intro">家庭语音 Agent 控制面板。模型、音色、MCP 与设备诊断都留在你的 NAS 中。</p>
+      </div>
+      <div class="signal">
+        <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="status"><span class="dot"></span> GATEWAY READY / AUTH REQUIRED</div>
+      </div>
+    </section>
+    <section class="login">
+      <div class="login-head">
+        <span>CONTROL PLANE / 01</span>
+        <h2>登录管理后台</h2>
+      </div>
+      <form id="loginForm">
+        <label>
+          <span>管理账号</span>
+          <div class="field"><input id="username" name="username" autocomplete="username" autofocus required></div>
+        </label>
+        <label>
+          <span>管理密码</span>
+          <div class="field">
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <button class="reveal" id="reveal" type="button" aria-label="显示密码">SHOW</button>
+          </div>
+        </label>
+        <button class="submit" id="submit" type="submit">验证并进入控制台 →</button>
+        <p class="message" id="message" role="status">会话将在 24 小时后自动失效。</p>
+      </form>
+      <div class="foot">凭证仅发送到当前 NAS，不写入浏览器存储。会话使用 HttpOnly 签名 Cookie。</div>
+    </section>
+  </main>
+  <script>
+    const form=document.getElementById('loginForm');
+    const button=document.getElementById('submit');
+    const message=document.getElementById('message');
+    const password=document.getElementById('password');
+    document.getElementById('reveal').addEventListener('click',event=>{
+      const visible=password.type==='text';
+      password.type=visible?'password':'text';
+      event.currentTarget.textContent=visible?'SHOW':'HIDE';
+      event.currentTarget.setAttribute('aria-label',visible?'显示密码':'隐藏密码');
+      password.focus();
+    });
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      button.disabled=true;
+      button.textContent='正在验证身份…';
+      message.textContent='正在与 NAS 建立安全会话';
+      message.className='message';
+      try {
+        const response=await fetch('/api/admin/login',{
+          method:'POST',
+          headers:{'content-type':'application/json'},
+          body:JSON.stringify({
+            username:document.getElementById('username').value,
+            password:password.value
+          })
+        });
+        const payload=await response.json().catch(()=>({}));
+        if (!response.ok) throw new Error(payload.detail||`登录失败 (${response.status})`);
+        message.textContent='验证成功，正在进入控制台…';
+        message.className='message ok';
+        location.replace(payload.redirect||'/admin');
+      } catch (error) {
+        message.textContent=error.message||String(error);
+        message.className='message error';
+        password.select();
+      } finally {
+        button.disabled=false;
+        button.textContent='验证并进入控制台 →';
+      }
+    });
+  </script>
+</body>
+</html>

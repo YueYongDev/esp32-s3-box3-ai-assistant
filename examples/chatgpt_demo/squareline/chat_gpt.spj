@@ -5120,7 +5120,7 @@
               {
                 "nid": -1508587320,
                 "strtype": "LABEL/Text",
-                "strval": "1. Press the \\\"OK\\\" button to enter factory reset mode.\\n2. Connect the box to your PC and add the OpenAI key and Wi-Fi credentials.\\n3. Follow the on-screen prompts to complete the setup process.",
+                "strval": "1. Press \\\"OK\\\" to enter setup mode.\\n2. Connect the box to your PC.\\n3. Edit CONFIG.INI with Wi-Fi, Agent URL, and device token.",
                 "InheritedType": 10
               },
               {
@@ -15926,7 +15926,7 @@
                       {
                         "nid": -1713613816,
                         "strtype": "DROPDOWN/Options",
-                        "strval": "Espressif\\nOpenAI",
+                        "strval": "Espressif\\nNAS Agent",
                         "InheritedType": 10
                       },
                       {
@@ -18239,7 +18239,7 @@
               {
                 "nid": 1627577891,
                 "strtype": "LABEL/Text",
-                "strval": "1. Press the \\\"OK\\\" button to enter factory reset mode.\\n2. Connect the box to your PC and add the OpenAI key and Wi-Fi credentials.\\n3. Follow the on-screen prompts to complete the setup process.",
+                "strval": "1. Press \\\"OK\\\" to enter setup mode.\\n2. Connect the box to your PC.\\n3. Edit CONFIG.INI with Wi-Fi, Agent URL, and device token.",
                 "InheritedType": 10
               },
               {

@@ -16,13 +16,24 @@ factory_nvs/managed_components/
 # Local settings and secrets
 .env
 .env.*
+!nas-agent/.env.example
 config.local.*
 secrets.*
 credentials.*
+
+# Language and test artifacts
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.playwright-cli/
+output/playwright/
 
 # Editor and operating-system files
 .DS_Store
 .idea/
 .vscode/
 *.swp
-

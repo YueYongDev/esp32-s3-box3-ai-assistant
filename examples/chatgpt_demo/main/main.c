@@ -9,12 +9,12 @@
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
 #include "freertos/queue.h"
+#include "freertos/timers.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include "esp_check.h"
 #include "nvs_flash.h"
 #include "app_ui_ctrl.h"
-#include "OpenAI.h"
 #include "audio_player.h"
 #include "app_sr.h"
 #include "bsp/esp-bsp.h"
@@ -24,40 +24,116 @@
 #include "settings.h"
 #include "qwen_realtime.h"
 
-#define SCROLL_START_DELAY_S            (1.5)
-#define LISTEN_SPEAK_PANEL_DELAY_MS     2000
-#define SERVER_ERROR                    "server_error"
-#define INVALID_REQUEST_ERROR           "invalid_request_error"
-#define SORRY_CANNOT_UNDERSTAND         "Sorry, I can't understand."
-#define API_KEY_NOT_VALID               "API Key is not valid"
-
 static char *TAG = "app_main";
 static sys_param_t *sys_param = NULL;
 static bool qwen_audio_ready = false;
 static QueueHandle_t qwen_audio_queue = NULL;
+static TimerHandle_t qwen_response_timer = NULL;
 static volatile bool conversation_exit_requested = false;
+static volatile bool qwen_conversation_active = false;
+static volatile bool qwen_response_in_progress = false;
+static volatile bool qwen_playback_aborted = false;
 
 typedef struct {
     uint8_t *data;
     size_t length;
 } qwen_audio_chunk_t;
 
-#define QWEN_AUDIO_QUEUE_DEPTH 64
+#define QWEN_AUDIO_QUEUE_DEPTH 768
 #define QWEN_AUDIO_PREBUFFER_CHUNKS 10
+#define QWEN_RESPONSE_TIMEOUT_MS (360 * 1000)
+#define QWEN_I2S_WRITE_TIMEOUT_MS 5000
+
+static void qwen_response_watchdog_stop(void)
+{
+    if (qwen_response_timer) {
+        xTimerStop(qwen_response_timer, 0);
+    }
+}
+
+static void qwen_response_watchdog_start(void)
+{
+    qwen_response_in_progress = true;
+    if (qwen_response_timer) {
+        xTimerReset(qwen_response_timer, 0);
+    }
+}
+
+static void qwen_audio_queue_clear(void)
+{
+    qwen_audio_chunk_t queued;
+    while (qwen_audio_queue && xQueueReceive(qwen_audio_queue, &queued, 0) == pdTRUE) {
+        free(queued.data);
+    }
+}
+
+static void restore_conversation_to_standby(const char *reason, bool cancel_response)
+{
+    qwen_response_in_progress = false;
+    qwen_conversation_active = false;
+    qwen_playback_aborted = true;
+    qwen_audio_ready = false;
+    qwen_response_watchdog_stop();
+
+    if (cancel_response && qwen_realtime_is_connected()) {
+        esp_err_t err = qwen_realtime_cancel();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to cancel active response: %s", esp_err_to_name(err));
+        }
+    }
+
+    qwen_audio_queue_clear();
+    audio_player_stop();
+    app_sr_cancel_listening();
+    bsp_codec_set_fs(16000, 16, I2S_SLOT_MODE_STEREO);
+    bsp_codec_mute_set(false);
+    bsp_codec_volume_set(CONFIG_VOLUME_LEVEL, NULL);
+    app_sr_set_wakenet_enabled(true);
+    ui_ctrl_reply_reset();
+    ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, 0);
+    ESP_LOGW(TAG, "Conversation restored to standby: %s", reason);
+}
+
+static void qwen_response_timeout_task(void *arg)
+{
+    (void)arg;
+    if (qwen_response_in_progress) {
+        restore_conversation_to_standby("response timeout", true);
+    }
+    vTaskDelete(NULL);
+}
+
+static void qwen_response_timeout_cb(TimerHandle_t timer)
+{
+    (void)timer;
+    if (qwen_response_in_progress &&
+        xTaskCreate(qwen_response_timeout_task, "Qwen timeout", 4 * 1024,
+                    NULL, 6, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Unable to create response-timeout recovery task");
+    }
+}
 
 static void qwen_audio_finish_playback(void)
 {
-    vTaskDelay(pdMS_TO_TICKS(60));
+    /* Let the physical speaker/reverb and codec DMA tail decay before opening
+     * the hands-free follow-up microphone. This prevents the answer itself
+     * from becoming a phantom second user turn. */
+    vTaskDelay(pdMS_TO_TICKS(220));
+    if (qwen_playback_aborted) {
+        return;
+    }
     ui_ctrl_reply_set_audio_end_flag(true);
     bsp_codec_set_fs(16000, 16, I2S_SLOT_MODE_STEREO);
     bsp_codec_mute_set(false);
     bsp_codec_volume_set(CONFIG_VOLUME_LEVEL, NULL);
     qwen_audio_ready = false;
+    qwen_response_in_progress = false;
 
-    /* Keep the conversation open briefly after every answer. The user can
-     * ask a follow-up without repeating Hi ESP; silence returns to WakeNet. */
-    app_sr_start_followup(15000);
-    ESP_LOGI(TAG, "Qwen audio complete; follow-up listening active for 15 seconds");
+    /* Keep the conversation open after every answer. Thirty seconds gives a
+     * user time to react to a tool result without repeating Hi ESP, while the
+     * existing playback-tail gate still prevents self-triggering. */
+    app_sr_start_followup(30000);
+    ESP_LOGI(TAG, "Qwen audio complete; follow-up listening active for 30 seconds");
 }
 
 static void qwen_audio_play_task(void *arg)
@@ -90,7 +166,8 @@ static void qwen_audio_play_task(void *arg)
         }
 
         size_t written = 0;
-        esp_err_t err = bsp_i2s_write(chunk.data, chunk.length, &written, portMAX_DELAY);
+        esp_err_t err = bsp_i2s_write(chunk.data, chunk.length, &written,
+                                      pdMS_TO_TICKS(QWEN_I2S_WRITE_TIMEOUT_MS));
         if (err != ESP_OK || written != chunk.length) {
             ESP_LOGE(TAG, "Qwen audio write failed: %s (%u/%u bytes)",
                      esp_err_to_name(err), (unsigned)written, (unsigned)chunk.length);
@@ -108,9 +185,24 @@ static esp_err_t qwen_audio_output_init(void)
     if (!qwen_audio_queue) {
         return ESP_ERR_NO_MEM;
     }
+    qwen_response_timer = xTimerCreate("Qwen response timeout",
+                                      pdMS_TO_TICKS(QWEN_RESPONSE_TIMEOUT_MS),
+                                      pdFALSE, NULL, qwen_response_timeout_cb);
+    if (!qwen_response_timer) {
+        vQueueDelete(qwen_audio_queue);
+        qwen_audio_queue = NULL;
+        return ESP_ERR_NO_MEM;
+    }
     BaseType_t created = xTaskCreatePinnedToCore(qwen_audio_play_task, "Qwen audio",
                                                 5 * 1024, NULL, 6, NULL, 1);
-    return created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+    if (created != pdPASS) {
+        xTimerDelete(qwen_response_timer, 0);
+        qwen_response_timer = NULL;
+        vQueueDelete(qwen_audio_queue);
+        qwen_audio_queue = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
 }
 
 static void wake_standby_start_task(void *arg)
@@ -138,6 +230,11 @@ static void qwen_state(qwen_realtime_state_t state, int detail)
          * whole response instead of reopening it for every audio delta. */
         audio_player_stop();
         app_sr_set_wakenet_enabled(false);
+        qwen_playback_aborted = false;
+        qwen_response_watchdog_start();
+        /* Never leave the previous turn visible while the new answer is
+         * generated. The NAS sends the current answer text before TTS audio. */
+        ui_ctrl_label_show_text(UI_CTRL_LABEL_REPLY_CONTENT, "正在生成回答…");
         esp_err_t err = bsp_codec_set_fs(24000, 16, I2S_SLOT_MODE_MONO);
         if (err == ESP_OK) {
             bsp_codec_mute_set(false);
@@ -148,38 +245,53 @@ static void qwen_state(qwen_realtime_state_t state, int detail)
             ESP_LOGI(TAG, "Qwen audio playback ready: 24 kHz mono");
         } else {
             ESP_LOGE(TAG, "Failed to prepare Qwen audio: %s", esp_err_to_name(err));
+            restore_conversation_to_standby("audio codec setup failed", true);
+            return;
         }
         ui_ctrl_show_panel(UI_CTRL_PANEL_REPLY, 0);
     } else if (state == QWEN_REALTIME_CONNECTED && qwen_audio_ready) {
+        qwen_response_watchdog_stop();
         qwen_audio_chunk_t end = { 0 };
-        xQueueSend(qwen_audio_queue, &end, portMAX_DELAY);
+        if (xQueueSend(qwen_audio_queue, &end, pdMS_TO_TICKS(5000)) != pdTRUE) {
+            ESP_LOGE(TAG, "Timed out enqueueing Qwen audio completion marker");
+            restore_conversation_to_standby("audio completion queue timeout", false);
+        }
     } else if (state == QWEN_REALTIME_ERROR) {
         ESP_LOGE(TAG, "Qwen realtime error: %d", detail);
-        app_sr_set_wakenet_enabled(true);
-        ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, "QWEN CONNECTION ERROR");
-        ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, 3000);
+        restore_conversation_to_standby("realtime error", false);
+    } else if (state == QWEN_REALTIME_DISCONNECTED) {
+        ESP_LOGW(TAG, "Qwen realtime disconnected");
+        if (qwen_conversation_active) {
+            restore_conversation_to_standby("realtime disconnected", false);
+        }
     }
 }
 
 static void exit_conversation_to_standby(void)
 {
     conversation_exit_requested = true;
-    qwen_realtime_cancel();
-    qwen_audio_ready = false;
-
-    /* Discard response audio that may have raced with the final transcript. */
-    qwen_audio_chunk_t queued;
-    while (qwen_audio_queue && xQueueReceive(qwen_audio_queue, &queued, 0) == pdTRUE) {
-        free(queued.data);
-    }
-
-    audio_player_stop();
-    bsp_codec_set_fs(16000, 16, I2S_SLOT_MODE_STEREO);
-    bsp_codec_mute_set(false);
-    bsp_codec_volume_set(CONFIG_VOLUME_LEVEL, NULL);
-    app_sr_set_wakenet_enabled(true);
-    ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, 0);
+    restore_conversation_to_standby("user requested exit", true);
     ESP_LOGI(TAG, "Exit phrase detected; conversation closed, Hi ESP standby restored");
+}
+
+static void ui_exit_conversation_task(void *arg)
+{
+    (void)arg;
+    exit_conversation_to_standby();
+    vTaskDelete(NULL);
+}
+
+static void ui_exit_conversation(void)
+{
+    if (conversation_exit_requested) {
+        return;
+    }
+    conversation_exit_requested = true;
+    if (xTaskCreate(ui_exit_conversation_task, "Exit conversation",
+                    4 * 1024, NULL, 6, NULL) != pdPASS) {
+        conversation_exit_requested = false;
+        ESP_LOGE(TAG, "Unable to create conversation-exit task");
+    }
 }
 
 static void qwen_user_text(const char *text, bool final)
@@ -197,7 +309,10 @@ static void qwen_user_text(const char *text, bool final)
 
 static void qwen_assistant_text(const char *text, bool final)
 {
-    if (final) {
+    /* The NAS emits a replace-style transcript delta before it starts TTS, so
+     * the display follows the answer being spoken instead of lagging a turn.
+     * The final event remains an idempotent last update. */
+    if ((final || (text && text[0])) && !conversation_exit_requested) {
         ui_ctrl_label_show_text(UI_CTRL_LABEL_REPLY_CONTENT, text);
     }
 }
@@ -223,22 +338,13 @@ static void qwen_audio(const uint8_t *pcm, size_t length)
     }
 }
 
-esp_err_t start_openai(uint8_t *audio, int audio_len)
+esp_err_t start_agent(uint8_t *audio, int audio_len)
 {
-    esp_err_t ret = ESP_OK;
-    static OpenAI_t *openai = NULL;
-    static OpenAI_AudioTranscription_t *audioTranscription = NULL;
-    static OpenAI_ChatCompletion_t *chatCompletion = NULL;
-    static OpenAI_AudioSpeech_t *audioSpeech = NULL;
-
-    OpenAI_SpeechResponse_t *speechresult = NULL;
-    OpenAI_StringResponse_t *result = NULL;
-    FILE *fp = NULL;
-
     conversation_exit_requested = false;
+    qwen_playback_aborted = false;
 
-    /* Qwen Omni Realtime path. The legacy OpenAI implementation remains
-     * below as a fallback while the new streaming path is exercised. */
+    /* The Qwen-compatible protocol is the only cloud path. The endpoint is
+     * normally the self-hosted NAS Agent, which owns all model credentials. */
     static bool qwen_ready = false;
     if (qwen_ready && !qwen_realtime_is_connected()) {
         ESP_LOGW(TAG, "Qwen session disconnected; rebuilding realtime session");
@@ -253,20 +359,23 @@ esp_err_t start_openai(uint8_t *audio, int audio_len)
             .on_assistant_text = qwen_assistant_text,
             .on_audio = qwen_audio,
         };
-        const char *ws_url = "wss://llm-e2ls1k6bylm3rfpc.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3.5-omni-plus-realtime";
-        if (qwen_realtime_init(ws_url, sys_param->key, &callbacks) == ESP_OK &&
+        /* Base_url is now the device's Agent gateway URL. A ws:// or wss://
+         * value is used verbatim, so the backend can move from Qwen Cloud to
+         * a self-hosted NAS without rebuilding this application. */
+        if (qwen_realtime_init(sys_param->url, sys_param->key, &callbacks) == ESP_OK &&
                 qwen_realtime_start() == ESP_OK &&
                 qwen_realtime_wait_connected(15000) == ESP_OK) {
             qwen_ready = true;
         } else {
             qwen_realtime_stop();
-            ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, "QWEN CONFIG ERROR");
+            ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, "AGENT CONFIG ERROR");
             return ESP_ERR_INVALID_STATE;
         }
     }
 
     /* Stop the local waiting prompt before Qwen takes ownership of I2S. */
     audio_player_stop();
+    qwen_conversation_active = true;
     ui_ctrl_show_panel(UI_CTRL_PANEL_GET, 0);
     const size_t pcm_offset = sizeof(wav_header_t);
     if (audio_len > 0) {
@@ -280,146 +389,19 @@ esp_err_t start_openai(uint8_t *audio, int audio_len)
         for (size_t offset = 0; offset < pcm_len; offset += chunk) {
             size_t len = (pcm_len - offset > chunk) ? chunk : pcm_len - offset;
             if (qwen_realtime_append_pcm16k(pcm + offset, len) != ESP_OK) {
-                ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, "QWEN SEND ERROR");
+                restore_conversation_to_standby("audio upload failed", false);
                 return ESP_FAIL;
             }
         }
-        return qwen_realtime_commit();
+        esp_err_t commit_err = qwen_realtime_commit();
+        if (commit_err == ESP_OK) {
+            qwen_response_watchdog_start();
+        } else {
+            restore_conversation_to_standby("audio commit failed", false);
+        }
+        return commit_err;
     }
     return ESP_ERR_INVALID_SIZE;
-
-    if (openai == NULL) {
-        openai = OpenAICreate(sys_param->key);
-        ESP_RETURN_ON_FALSE(NULL != openai, ESP_ERR_INVALID_ARG, TAG, "OpenAICreate faield");
-
-        OpenAIChangeBaseURL(openai, sys_param->url);
-
-        audioTranscription = openai->audioTranscriptionCreate(openai);
-        chatCompletion = openai->chatCreate(openai);
-        audioSpeech = openai->audioSpeechCreate(openai);
-
-        audioTranscription->setResponseFormat(audioTranscription, OPENAI_AUDIO_RESPONSE_FORMAT_JSON);
-        audioTranscription->setLanguage(audioTranscription, "en");
-        audioTranscription->setTemperature(audioTranscription, 0.2);
-
-        chatCompletion->setModel(chatCompletion, "gpt-3.5-turbo");
-        chatCompletion->setSystem(chatCompletion, "user");
-        chatCompletion->setMaxTokens(chatCompletion, CONFIG_MAX_TOKEN);
-        chatCompletion->setTemperature(chatCompletion, 0.2);
-        chatCompletion->setStop(chatCompletion, "\r");
-        chatCompletion->setPresencePenalty(chatCompletion, 0);
-        chatCompletion->setFrequencyPenalty(chatCompletion, 0);
-        chatCompletion->setUser(chatCompletion, "OpenAI-ESP32");
-
-        audioSpeech->setModel(audioSpeech, "tts-1");
-        audioSpeech->setVoice(audioSpeech, "nova");
-        audioSpeech->setResponseFormat(audioSpeech, OPENAI_AUDIO_OUTPUT_FORMAT_MP3);
-        audioSpeech->setSpeed(audioSpeech, 1.0);
-    }
-
-    ui_ctrl_show_panel(UI_CTRL_PANEL_GET, 0);
-
-    // OpenAI Audio Transcription
-    char *text = audioTranscription->file(audioTranscription, (uint8_t *)audio, audio_len, OPENAI_AUDIO_INPUT_FORMAT_WAV);
-
-    if (NULL == text) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, INVALID_REQUEST_ERROR);
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[audioTranscription]: invalid url");
-    }
-
-    if (strstr(text, "\"code\": ")) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, text);
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[audioTranscription]: invalid response");
-    }
-
-    if (strcmp(text, INVALID_REQUEST_ERROR) == 0 || strcmp(text, SERVER_ERROR) == 0) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, SORRY_CANNOT_UNDERSTAND);
-        ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, LISTEN_SPEAK_PANEL_DELAY_MS);
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[audioTranscription]: invalid response");
-    }
-
-    // UI listen success
-    ui_ctrl_label_show_text(UI_CTRL_LABEL_REPLY_QUESTION, text);
-    ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, text);
-
-    // OpenAI Chat Completion
-    result = chatCompletion->message(chatCompletion, text, false);
-    if (NULL == result) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[chatCompletion]: invalid response");
-    }
-
-    char *response = result->getData(result, 0);
-
-    if (response != NULL && (strcmp(response, INVALID_REQUEST_ERROR) == 0 || strcmp(response, SERVER_ERROR) == 0)) {
-        // UI listen fail
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, SORRY_CANNOT_UNDERSTAND);
-        ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, LISTEN_SPEAK_PANEL_DELAY_MS);
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[chatCompletion]: invalid response");
-    }
-
-    // UI listen success
-    ui_ctrl_label_show_text(UI_CTRL_LABEL_REPLY_QUESTION, text);
-    ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, response);
-
-    if (strcmp(response, INVALID_REQUEST_ERROR) == 0) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ui_ctrl_label_show_text(UI_CTRL_LABEL_LISTEN_SPEAK, SORRY_CANNOT_UNDERSTAND);
-        ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, LISTEN_SPEAK_PANEL_DELAY_MS);
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[chatCompletion]: invalid response");
-    }
-
-    ui_ctrl_label_show_text(UI_CTRL_LABEL_REPLY_CONTENT, response);
-    ui_ctrl_show_panel(UI_CTRL_PANEL_REPLY, 0);
-
-    // OpenAI Speech Response
-    speechresult = audioSpeech->speech(audioSpeech, response);
-    if (NULL == speechresult) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, 5 * LISTEN_SPEAK_PANEL_DELAY_MS);
-        fp = fopen("/spiffs/tts_failed.mp3", "r");
-        if (fp) {
-            audio_player_play(fp);
-        }
-        ESP_GOTO_ON_ERROR(ret, err, TAG, "[audioSpeech]: invalid response");
-    }
-
-    uint32_t dataLength = speechresult->getLen(speechresult);
-    char *speechptr = speechresult->getData(speechresult);
-    esp_err_t status = ESP_FAIL;
-    fp = fmemopen((void *)speechptr, dataLength, "rb");
-    if (fp) {
-        status = audio_player_play(fp);
-    }
-
-    if (status != ESP_OK) {
-        ESP_LOGE(TAG, "Error creating ChatGPT request: %s\n", esp_err_to_name(status));
-        // UI reply audio fail
-        ui_ctrl_show_panel(UI_CTRL_PANEL_SLEEP, 0);
-    } else {
-        // Wait a moment before starting to scroll the reply content
-        vTaskDelay(pdMS_TO_TICKS(SCROLL_START_DELAY_S * 1000));
-        ui_ctrl_reply_set_audio_start_flag(true);
-    }
-
-err:
-    // Clearing resources
-    if (speechresult) {
-        speechresult->deleteResponse (speechresult);
-    }
-
-    if (result) {
-        result->deleteResponse (result);
-    }
-
-    if (text) {
-        free(text);
-    }
-    return ret;
 }
 
 /* play audio function */
@@ -461,6 +443,7 @@ void app_main()
     ESP_LOGI(TAG, "Display LVGL demo");
     bsp_display_backlight_on();
     ui_ctrl_init();
+    ui_ctrl_set_exit_callback(ui_exit_conversation);
     app_network_start();
 
     ESP_LOGI(TAG, "speech recognition start");

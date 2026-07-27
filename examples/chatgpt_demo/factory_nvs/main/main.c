@@ -80,7 +80,7 @@ void app_main(void)
             ESP_ERROR_CHECK(nvs_commit(my_handle));
             ESP_LOGI(TAG, "no password, give a init value to nvs");
         } else {
-            ESP_LOGI(TAG, "stored password:%s", password);
+            ESP_LOGI(TAG, "stored password:<redacted>");
         }
 
         buf_len_long = sizeof(key);
@@ -88,9 +88,9 @@ void app_main(void)
         if (err != ESP_OK || buf_len_long == 0) {
             ESP_ERROR_CHECK(nvs_set_str(my_handle, "ChatGPT_key", CONFIG_OPENAI_API_KEY));
             ESP_ERROR_CHECK(nvs_commit(my_handle));
-            ESP_LOGI(TAG, "no ChatGPT key, give a init value to key");
+            ESP_LOGI(TAG, "no Agent token, give an initial value");
         } else {
-            ESP_LOGI(TAG, "stored ChatGPT key:%s", key);
+            ESP_LOGI(TAG, "stored Agent token:<redacted>");
         }
 
         buf_len_long = sizeof(url);
@@ -98,7 +98,7 @@ void app_main(void)
         if (err != ESP_OK || buf_len_long == 0) {
             ESP_ERROR_CHECK(nvs_set_str(my_handle, "Base_url", CONFIG_OPENAI_URL));
             ESP_ERROR_CHECK(nvs_commit(my_handle));
-            ESP_LOGI(TAG, "no base url, give a init value to key");
+            ESP_LOGI(TAG, "no Agent URL, give an initial value");
         } else {
             ESP_LOGI(TAG, "stored base url:%s", url);
         }
@@ -156,7 +156,7 @@ void app_main(void)
                 nvs_close(my_handle);
                 return;
             }
-            ESP_LOGD(TAG, "Password", password);
+            ESP_LOGD(TAG, "Password: <redacted>");
 
             buf_len_long = sizeof(key);
             err = nvs_get_str(my_handle, "ChatGPT_key", key, &buf_len_long);
@@ -165,7 +165,7 @@ void app_main(void)
                 nvs_close(my_handle);
                 return;
             }
-            ESP_LOGD(TAG, "OpenAI Key", key);
+            ESP_LOGD(TAG, "Agent token: <redacted>");
 
             buf_len_long = sizeof(url);
             err = nvs_get_str(my_handle, "Base_url", url, &buf_len_long);

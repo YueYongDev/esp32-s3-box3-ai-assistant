@@ -168,20 +168,6 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.0.0
-  espressif/openai:
-    component_hash: 1d0f312df5ee8fa94f425f457d76792b6785bdc9f86f42070e160649fe86d5e4
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: 0.*
-    - name: idf
-      require: private
-      version: '>=4.4.0'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.0.2
   idf:
     source:
       type: idf
@@ -205,9 +191,8 @@ direct_dependencies:
 - espressif/esp_lvgl_port
 - espressif/esp_websocket_client
 - espressif/icm42670
-- espressif/openai
 - idf
 - lvgl/lvgl
-manifest_hash: f900f0db29d1e5215cd638092e6c29e031fa8739ecab684cf0af3a97964ef9a0
+manifest_hash: ca295c21e9f9b969ea1ed060b6a78afbcf2cbe7d5acaeeb0bf70e27891fb3c62
 target: esp32s3
 version: 2.0.0

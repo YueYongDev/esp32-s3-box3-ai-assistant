@@ -25,7 +25,11 @@ typedef enum {
     UI_CTRL_LABEL_REPLY_CONTENT,
 } ui_ctrl_label_t;
 
+typedef void (*ui_ctrl_exit_callback_t)(void);
+
 void ui_ctrl_init(void);
+
+void ui_ctrl_set_exit_callback(ui_ctrl_exit_callback_t callback);
 
 void ui_ctrl_show_panel(ui_ctrl_panel_t panel, uint16_t timeout);
 
@@ -38,6 +42,8 @@ void ui_ctrl_reply_set_audio_start_flag(bool result);
 bool ui_ctrl_reply_get_audio_start_flag(void);
 
 void ui_ctrl_reply_set_audio_end_flag(bool result);
+
+void ui_ctrl_reply_reset(void);
 
 void ui_ctrl_guide_jump(void);
 

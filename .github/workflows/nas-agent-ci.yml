@@ -1,0 +1,62 @@
+name: NAS Agent CI
+
+on:
+  push:
+    paths:
+      - "nas-agent/**"
+      - ".github/workflows/nas-agent-ci.yml"
+  pull_request:
+    paths:
+      - "nas-agent/**"
+      - ".github/workflows/nas-agent-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nas-agent
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: nas-agent/requirements.lock
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install -e ".[dev]" --no-deps
+          python -m pip install "pytest>=8.3,<9" "pytest-asyncio>=0.25,<1"
+
+      - name: Run Python checks
+        run: |
+          python -m compileall -q app tests scripts
+          pytest -q
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+          cache-dependency-path: nas-agent/package-lock.json
+
+      - name: Install Pi runtime
+        run: npm ci --ignore-scripts
+
+      - name: Check admin JavaScript
+        run: node --check app/admin.js
+
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet

@@ -572,7 +572,7 @@
                   {
                     "nid": 1897820454,
                     "strtype": "LABEL/Text",
-                    "strval": "1. Connect ESP-Box to PC.\\n2. Open \\\"ESP-Box\\\" folder.\\n3. Edit \\\"CONFIG.INI\\\" file with Wi-Fi SSID, password, and OpenAI key.\\n4. Save the file.\\n5. Restart the device.",
+                    "strval": "1. Connect ESP-Box to PC.\\n2. Open the \\\"ESP-Box\\\" drive.\\n3. Edit CONFIG.INI with Wi-Fi, Agent URL, and device token.\\n4. Save the file.\\n5. Restart the device.",
                     "InheritedType": 10
                   },
                   {

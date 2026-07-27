@@ -32,6 +32,7 @@ static bool reply_content_get = false;
 static uint16_t content_height = 0;
 static lv_obj_t *control_button = NULL;
 static lv_obj_t *control_screen = NULL;
+static ui_ctrl_exit_callback_t exit_callback = NULL;
 
 static void set_chinese_font(lv_obj_t *obj, lv_color_t color)
 {
@@ -137,6 +138,35 @@ static void control_open_event(lv_event_t *event)
     }
 }
 
+static void conversation_exit_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED && exit_callback) {
+        /* The control center is a separate LVGL screen. Always return to the
+         * assistant screen before the application restores its standby panel. */
+        lv_scr_load(ui_ScreenListen);
+        exit_callback();
+    }
+}
+
+static lv_obj_t *create_exit_button(lv_obj_t *parent, int x, int y)
+{
+    lv_obj_t *button = lv_btn_create(parent);
+    lv_obj_set_size(button, 82, 34);
+    lv_obj_set_pos(button, x, y);
+    lv_obj_set_style_radius(button, 12, 0);
+    lv_obj_set_style_pad_all(button, 0, 0);
+    lv_obj_set_style_bg_color(button, lv_color_hex(0x321A28), 0);
+    lv_obj_set_style_border_color(button, lv_color_hex(0xD45C82), 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_add_event_cb(button, conversation_exit_event, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *label = lv_label_create(button);
+    lv_label_set_text(label, "结束对话");
+    lv_obj_center(label);
+    set_chinese_font(label, lv_color_hex(0xFFB4C8));
+    return button;
+}
+
 static void volume_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) == LV_EVENT_VALUE_CHANGED) {
@@ -225,6 +255,7 @@ static void assistant_create_control_center(void)
     lv_label_set_text(title, "控制中心");
     lv_obj_set_pos(title, 62, 16);
     set_chinese_font(title, lv_color_hex(0xF5F7FF));
+    create_exit_button(control_screen, 226, 10);
 
     lv_obj_t *volume_row = create_control_row(control_screen, 56, "音量");
     lv_obj_t *slider = lv_slider_create(volume_row);
@@ -306,6 +337,10 @@ static void assistant_apply_theme(void)
     lv_obj_set_style_text_color(ui_LabelReplyContent, lv_color_hex(0xF4F7FF), 0);
     lv_obj_set_style_text_line_space(ui_LabelReplyContent, 7, 0);
 
+    /* Voice exit cannot work if a broken response never re-opens the
+     * microphone, so the reply panel always keeps a physical escape hatch. */
+    create_exit_button(ui_PanelReply, 180, 8);
+
     lv_obj_add_flag(ui_ImageListenSettings, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ui_LabelListenSpeak, LV_OBJ_FLAG_HIDDEN);
     assistant_create_control_center();
@@ -358,6 +393,11 @@ void ui_ctrl_init(void)
     lv_timer_create(wifi_check_timer_handler, WIFI_CHECK_TIMER_INTERVAL_S * 1000, NULL);
 
     bsp_display_unlock();
+}
+
+void ui_ctrl_set_exit_callback(ui_ctrl_exit_callback_t callback)
+{
+    exit_callback = callback;
 }
 
 static void wifi_check_timer_handler(lv_timer_t *timer)
@@ -592,6 +632,18 @@ bool ui_ctrl_reply_get_audio_start_flag(void)
 void ui_ctrl_reply_set_audio_end_flag(bool result)
 {
     reply_audio_end = result;
+}
+
+void ui_ctrl_reply_reset(void)
+{
+    bsp_display_lock(0);
+    reply_content_get = false;
+    reply_audio_start = false;
+    reply_audio_end = false;
+    if (scroll_timer_handle) {
+        lv_timer_pause(scroll_timer_handle);
+    }
+    bsp_display_unlock();
 }
 
 static void reply_content_scroll_timer_handler()

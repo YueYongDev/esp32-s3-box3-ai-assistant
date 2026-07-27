@@ -1,0 +1,44 @@
+services:
+  box3-agent:
+    build:
+      context: .
+    container_name: box3-nas-agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${AGENT_PORT:-8765}:8765"
+    volumes:
+      - box3_agent_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: box3-agent-caddy
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      box3-agent:
+        condition: service_healthy
+    environment:
+      NAS_DOMAIN: ${NAS_DOMAIN:-agent.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  box3_agent_data:
+  caddy_data:
+  caddy_config:

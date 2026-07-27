@@ -11,14 +11,15 @@ menu "Example Configuration"
         help
             WiFi password (WPA or WPA2) for the example to use.
     config OPENAI_API_KEY
-        string "OpenAI Key"
-        default "sk-xxxxxxxx"
+        string "Agent device token"
+        default "sk-change-this-device-token"
         help
-            OpenAI api key for the example to use.
+            Per-device bearer token used to authenticate with the NAS Agent.
+            Keep the sk- prefix for compatibility with the current firmware.
     config OPENAI_URL
-        string "Base URL"
-        default "https://api.openai.com/v1/"
+        string "Agent WebSocket URL"
+        default "ws://192.168.1.2:8765/api-ws/v1/realtime"
         help
-            Base URL for OpenAI API
+            Full ws:// or wss:// URL of the NAS Agent gateway.
 
 endmenu

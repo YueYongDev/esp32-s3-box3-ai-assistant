@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include "OpenAI.h"
+#include "esp_err.h"
 
 #define SSID_SIZE 32
 #define PASSWORD_SIZE 64
@@ -16,8 +16,8 @@
 typedef struct {
     char ssid[SSID_SIZE];             /* SSID of target AP. */
     char password[PASSWORD_SIZE];     /* Password of target AP. */
-    char key[KEY_SIZE];               /* Cloud API key. */
-    char url[URL_SIZE];               /* Cloud API base URL. */
+    char key[KEY_SIZE];               /* NAS Agent device token. */
+    char url[URL_SIZE];               /* NAS Agent WebSocket URL. */
 } sys_param_t;
 
 esp_err_t settings_factory_reset(void);

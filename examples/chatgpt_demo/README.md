@@ -1,113 +1,121 @@
-# ChatGPT Example
+# ESP32-S3-BOX-3 桌面语音助手固件
 
-| Board             | Support Status |
-| ----------------- | -------------- |
-| ESP32-S3-BOX      | YES            |
-| ESP32-S3-BOX-Lite | YES            |
-| ESP32-S3-BOX-3    | YES            |
+这是项目当前使用的设备端应用。它保留 ESP-BOX 的本地唤醒、音频和 LVGL 能力，通过 Qwen Realtime 风格 WebSocket 连接仓库中的 [NAS Agent](../../nas-agent/README.md)。
 
+## 支持范围
 
-In this example, we are utilizing the OpenAI API in conjunction with an ESP-BOX to create a voice-based chatbot. The ESP-BOX is a device or system that incorporates an ESP32-S3 microcontroller. The purpose of this implementation is to enable users to communicate with the chatbot using spoken language. The process involves capturing audio input from the user, sending it to the OpenAI API for processing, and receiving a response that is then converted into speech and played back to the user.
+| 硬件 | 状态 |
+| --- | --- |
+| ESP32-S3-BOX-3 | 当前主要验证目标 |
+| ESP32-S3-BOX / BOX-Lite | 继承上游 BSP，未完成当前 Agent 流程的持续验证 |
 
-## How to use example
-* ESP-IDF version [master](https://github.com/espressif/esp-idf)
+已验证开发环境为 ESP-IDF `v5.2.2`、ESP32-S3-BOX-3、16 MB Flash。
 
+## 工作方式
+
+```text
+Hi ESP / 本地唤醒
+  → AFE + VAD 采集 16 kHz PCM
+  → NAS Agent WebSocket
+  → 回答文本同步到 LVGL
+  → 24 kHz PCM 流式播放
+  → 30 秒免唤醒追问
 ```
-git checkout master && git pull && git submodule update --init --recursive
 
-```
-* If you encounter any errors during the upgrade process, please make sure to use the ESP-IDF version [master](https://github.com/espressif/esp-idf) at commit ID `53ff7d43dbff642d831a937b066ea0735a6aca24`. This specific commit represents a stable state of the ESP-IDF repository and can help ensure a smoother transition or troubleshooting process.
-```
-git checkout 53ff7d43dbff642d831a937b066ea0735a6aca24 && git pull && git submodule update --init --recursive
+设备只保存：
 
-```
+- Wi-Fi SSID
+- Wi-Fi 密码
+- NAS Agent 设备 Token
+- NAS Agent WebSocket URL
 
-### **Hardware Required**
+ASR、LLM、TTS 和 MCP 凭证全部保存在 NAS。
 
-* A ESP32-S3-BOX，ESP32-S3-BOX-Lite or ESP32-S3-BOX-3
-* A USB-C cable for power supply and programming
+## 先构建配置应用
 
-
-### **Build and Flash**
-There is another project named **factory_nvs** within the **ChatGPT_demo** project. It includes the code to store credentials in the NVS (Non-Volatile Storage) of the ESP-Box. On the other hand, **Chat_GPT Demo** consists of the demo code. Therefore, it is essential to build both projects.
-
-
-**1. Clone the Github repository**
+主工程构建时需要 `factory_nvs/build/factory_nvs.bin`。先执行：
 
 ```bash
-git clone https://github.com/espressif/esp-box
-
+source /path/to/esp-idf-v5.2.2/export.sh
+cd factory_nvs
+idf.py -B build build
 ```
 
-**2. Change the working directory**
+配置与 TinyUF2 使用方法见 [factory_nvs/README.md](factory_nvs/README.md)。
+
+## 构建主应用
 
 ```bash
-cd examples/chatgpt_demo/factory_nvs
-
+cd ..
+idf.py -B build-idf522 build
 ```
 
-**3. Hardware Selection**
-
-To select the appropriate hardware ([ESP32-S3-BOX](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box/hardware_overview_for_box.md), [ESP32-S3-BOX-Lite](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_lite/hardware_overview_for_lite.md) or [ESP32-S3-BOX-3](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md)) and access the **HMI Board Cofig**, use the following command.
-
+如需重新选择硬件配置：
 
 ```bash
-idf.py menuconfig
-
+idf.py -B build-idf522 menuconfig
 ```
 
-**4. Build the factory_nvs**
+## 刷写
+
+对于已保留正确原厂分区、NVS、UI 资源和语音模型的开发板，日常更新建议只写应用分区：
 
 ```bash
-idf.py build
-
+python -m esptool \
+  --chip esp32s3 \
+  --port /dev/cu.usbmodemXXXX \
+  --baud 460800 \
+  --before default_reset \
+  --after hard_reset \
+  write_flash 0x10000 build-idf522/chatgpt_demo.bin
 ```
 
-**5. Change the working directory**
+不要在不了解设备现有分区布局时直接运行全量 `idf.py flash`。全量刷写可能覆盖 NVS、UI 资源或语音模型。
+
+当前仓库 `partitions.csv` 中的语音模型分区位于 `0xa10000`。只有明确需要更新模型时才单独写入：
 
 ```bash
-cd examples/chatgpt_demo/
-
-```
-**6. Hardware Selection**
-
-To select the appropriate hardware ([ESP32-S3-BOX](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box/hardware_overview_for_box.md), [ESP32-S3-BOX-Lite](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_lite/hardware_overview_for_lite.md) or [ESP32-S3-BOX-3](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md)) and access the **HMI Board Cofig**, use the following command.
-
-```bash
-idf.py menuconfig
-
+python -m esptool \
+  --chip esp32s3 \
+  --port /dev/cu.usbmodemXXXX \
+  write_flash 0xa10000 build-idf522/srmodels/srmodels.bin
 ```
 
-**7. Build the chatgpt_demo**
+## 设备配置
 
-```bash
-idf.py build
+设备端目标配置：
 
+```ini
+[configuration]
+ssid=YOUR_WIFI_NAME
+password=YOUR_WIFI_PASSWORD
+ChatGPT_key=sk-YOUR_DEVICE_TOKEN
+Base_url=ws://NAS_IP:8765/api-ws/v1/realtime
 ```
 
-**8. Flash**
+`ChatGPT_key` 只是兼容旧版本的 NVS 键名。当前值是 NAS Agent 的设备 Token，不是 OpenAI 或其他云厂商 API Key。
 
-```bash
-idf.py -p PORT flash
+## 交互
 
-```
+- 说“Hi ESP”唤醒。
+- 提问后等待回答；回答结束后 30 秒内可直接追问。
+- 说“退下吧”或点击回复页/控制中心的“结束对话”返回待机。
+- 网络、响应、播放或超时异常会自动清理当前会话并恢复 WakeNet。
 
-## Known Issues
-1. When encountering compilation errors related to the `espressif__esp-sr` component, a common solution is to remove the `.component_hash` file located at `managed_components/espressif__esp-sr` and proceed with the rebuild. This step helps resolve the issue and allows the compilation process to continue smoothly.
-2. If you encounter an error related to **API Key is not valid**, please verify that you have entered your key correctly. Additionally, ensure that you have a sufficient number of valid tokens available to access the OpenAI server. You can login [OpenAI website](https://openai.com/) to confirm your token  [Usage status](https://platform.openai.com/account/usage).
-3. The demo is initially configured with English as the default chatting language. If you wish to use Chinese, please make the following adjustment in the code: `audioTranscription->setLanguage(audioTranscription, "zh")`. However, please note that we cannot guarantee that ChatGPT's Chinese conversion and responses will achieve highly accurate results. Please feel free to modify and test this translation to suit your needs.
+## 关键源码
 
+| 文件 | 职责 |
+| --- | --- |
+| `main/app/app_sr.c` | WakeNet、VAD、录音、追问窗口 |
+| `main/app/qwen_realtime.c` | Agent WebSocket 协议 |
+| `main/main.c` | 会话、上传、播放、超时恢复 |
+| `main/app/app_ui_ctrl.c` | LVGL 助手界面 |
+| `main/settings/settings.c` | NVS 配置读取 |
 
-## **Resources**
-Follow the [blog posts](https://blog.espressif.com/), [demos and tutorials](https://www.youtube.com/@EspressifSystems) for more updates.
+## 常见问题
 
-1. BLOG: [Unleashing the Power of OpenAI and ESP-BOX: A Guide to Fusing ChatGPT with Espressif SOCs](https://blog.espressif.com/unleashing-the-power-of-openai-and-esp-box-a-guide-to-fusing-chatgpt-with-espressif-socs-fba0b2d2c4f2)
-2. BLOG: [OpenAI Component | Accelerating the integration of OpenAI APIs in projects](https://blog.espressif.com/openai-component-accelerating-the-integration-of-openai-apis-in-projects-e5fa87998126)
-3. Tutorial: [ESP Tutorial: Unleashing the Power of ESP32 S3 BOX 3 with OpenAI](https://www.youtube.com/watch?v=Y97vdw7y3S4&t=2s)
-
-## **Note**
-Please note that,
-1. To proceed with the demo, you need an **OpenAI API key**, and you must possess valid tokens to access the OpenAI server.
-2. To provide the WIFI credentials and the OpenAI secret key, please follow the on display prompts to proceed.
-3. Additionally, as a result of **OpenAI's restrictions**, this particular example cannot be supported within Mainland China.
-4. ChatGPT is a large language model that is unable to distinguish between Chinese Jian ti (简体) and Fan ti (繁體) characters. Due to the constraints of LVGL (Light and Versatile Graphics Library), this project currently only supports Jian Ti (simplified Chinese characters).
+1. `factory_nvs.bin` 不存在：先在 `factory_nvs` 目录完成构建，并保持硬件配置一致。
+2. `esp-sr` 组件校验异常：删除对应构建目录后重新配置，不要修改已下载组件源码。
+3. WebSocket 鉴权失败：确认设备 Token 与 NAS `.env` 的 `DEVICE_TOKEN` 完全一致，并保留 `sk-` 前缀。
+4. 局域网可连但 WSS 不可连：ESP 使用系统 CA bundle，证书必须由可信 CA 签发，不能使用未受信任的自签名证书。
+5. 设备不断自问自答：确认使用当前固件的播放尾音隔离与追问 VAD 逻辑，并降低音量或增大设备与反射面的距离进行排查。

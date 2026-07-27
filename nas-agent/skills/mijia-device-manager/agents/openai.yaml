@@ -1,0 +1,4 @@
+interface:
+  display_name: "米家设备管理"
+  short_description: "通过 NAS Agent 查询并控制米家智能设备与场景"
+  default_prompt: "使用 $mijia-device-manager 列出家里的米家设备并告诉我当前状态。"
